@@ -13,6 +13,7 @@ import { setButtonContent } from "../icons.ts";
 import { createCustomTagUI, LOCAL_TAG_PROVIDER } from "./custom-tags.ts";
 import { refreshCacheTasks, watchCacheTasks } from "./cache-tasks.ts";
 import { mountProxySettings } from "./proxy-settings.ts";
+import { mountDetailNavigation } from "./detail-navigation.ts";
 import { mountClientUpdates } from "./updates.ts";
 import { PAGE_STORAGE_KEY, PAGE_TITLES, galleryCacheActionLabel, galleryMissingCount, isPageId, pageHash, prefetchButtonLabel, readSavedPage, type PageId } from "./ui-state.ts";
 import { canonicalJson } from "../../src/canonical-json.ts";
@@ -34,6 +35,12 @@ function openLockedModal(target: HTMLDialogElement) {
 const titles = PAGE_TITLES;
 let page: PageId = "discover";
 let favorites: Array<Record<string, unknown>> = [];
+let favoriteOpenRequest = 0;
+let lastGalleryFocus: HTMLElement | undefined;
+let galleryReturn: { result: SearchResult; scroll: number; focus?: HTMLElement } | undefined;
+el("discover-page").addEventListener("focusin", event => {
+  if (event.target instanceof HTMLElement) lastGalleryFocus = event.target;
+});
 const failedPrefetchIds = new Set<string>();
 const browsing = new BrowsingSession(MAX_REFERENCE_BATCH);
 let galleryRequest = 0;
@@ -121,12 +128,27 @@ function updateSetupBanner() {
 }
 async function showPage(next: string) {
   if (!isPageId(next)) return;
+  const previous = page;
+  if (next !== page) {
+    favoriteOpenRequest++;
+    if (page === "discover" && next === "favorites" && browsing.current) {
+      galleryReturn = { result: browsing.current, scroll: window.scrollY, focus: lastGalleryFocus };
+    } else if (next !== "discover") galleryReturn = undefined;
+  }
   if (page === "import" && next !== page) importRevision++;
   persistPage(next);
   updateSetupBanner();
   for (const key of Object.keys(titles)) el(`${key}-page`).hidden = key !== page;
   el("page-title").textContent = page === "import" && editingTemplateId ? "更新参考图" : titles[page];
   document.querySelectorAll<HTMLButtonElement>(".local-sidebar button[data-page]").forEach((item) => item.classList.toggle("active", item.dataset.page === page));
+  if (previous === "favorites" && next === "discover") {
+    const saved = galleryReturn;
+    galleryReturn = undefined;
+    if (saved && browsing.current === saved.result) {
+      if (saved.focus?.isConnected) saved.focus.focus({ preventScroll: true });
+      window.scrollTo(0, saved.scroll);
+    }
+  }
   if (page === "library") await loadLibrary();
   if (page === "favorites" || page === "discover") await loadFavorites();
   if (page === "settings" || page === "galleries" || page === "discover") await loadStatus();
@@ -186,11 +208,28 @@ function renderFavorites() {
     const card = node("article", undefined, "favorite-card");
     card.append(node("h2", String(item.title)), node("p", String(item.sourceLabel), "favorite-source"), node("p", String(item.application)));
     const controls = node("div", undefined, "favorite-actions");
-    controls.append(action("查看模板", async () => {
-      const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "url" });
-      displayResult(response);
-      await showPage("discover");
-    }));
+    const open: HTMLButtonElement = action("查看模板", async () => {
+      const request = ++favoriteOpenRequest;
+      const current = () => request === favoriteOpenRequest && page === "favorites" && open.isConnected;
+      try {
+        const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "url" });
+        if (!current()) return;
+        const result = readSearchPage(response);
+        const candidate = result.candidates[0];
+        if (!candidate || result.candidates.length !== 1 || canonicalJson(candidate.exactSelector) !== canonicalJson(item.exactSelector)) {
+          throw new Error("这条收藏的固定版本不可用。");
+        }
+        // This one-item result owns its preview/confirmation; it is not gallery navigation.
+        openLocalDetail(result, candidate, open, () => {
+          if (page === "favorites" && !open.isConnected && !document.querySelector("dialog[open]")) {
+            const replacement = [...list.querySelectorAll<HTMLButtonElement>("[data-open-favorite]")].find(button => button.dataset.openFavorite === item.id);
+            (replacement ?? input("favorites-query")).focus();
+          }
+        });
+      } catch (error) { if (current()) throw error; }
+    });
+    open.dataset.openFavorite = String(item.id);
+    controls.append(open);
     controls.append(action("取消收藏", async () => {
       await api("favorites", { action: "remove", id: item.id });
       await loadFavorites();
@@ -234,10 +273,11 @@ async function openReferenceCache(candidates: Candidate[], resultSetId = browsin
   if (!resultSetId) throw new Error("请先检索参考");
   await cacheReferences({ resultSetId, candidates, onChanged: () => referenceChanged(onChanged) });
 }
-async function copyOrCacheReferences(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void) {
+async function copyOrCacheReferences(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void, stillOpen = () => true) {
   if (!resultSetId) throw new Error("请先检索参考");
   if (!candidates.length || candidates.length > MAX_REFERENCE_BATCH) throw new Error(`请选择 1–${MAX_REFERENCE_BATCH} 个参考。`);
   const plan = planReferenceCopy(candidates, await referenceStatuses(resultSetId, candidates));
+  if (!stillOpen()) return;
   if (plan.needsCache.length) {
     await cacheReferences({
       resultSetId,
@@ -255,6 +295,105 @@ async function copyOrCacheReferences(candidates: Candidate[], resultSetId = brow
   copiedNotice(plan.ready.length, extra);
   return "copied" as const;
 }
+function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement, onClosed?: () => void) {
+  const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save", onClosed,
+    onOpenLink: async (url) => safeLink(url),
+    onRequestExactPreview: view => void exactPreview(parsed.resultSetId, candidate, view, refreshDetailState).catch(error => {
+      if (view.dialog.open) view.status.textContent = `无法加载精确图片：${formatUserNetworkError(error)}`;
+    }),
+    onRequestAgentReview: () => {},
+  });
+  view.dialog.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
+  const colors = mountColorPanel({
+    document,
+    preview: view.preview,
+    hasCode: candidate.codeStatus !== "none",
+    loadCodeColors: () => api<ReferenceCodeColors>("reference-colors", { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }),
+    onCacheCode: (done) => void run(async () => {
+      await openReferenceCache([candidate], parsed.resultSetId, () => { refreshDetailState(); done(); });
+    }),
+  });
+  view.dialog.addEventListener("close", () => colors.dispose(), { once: true });
+  const actions = view.dialog.querySelector(".detail-toolbar-actions")!;
+  const cache = action("下载代码", async () => { await openReferenceCache([candidate], parsed.resultSetId, refreshDetailState); }, true);
+  setButtonContent(cache, "download", "下载代码", { iconOnly: true });
+  cache.disabled = !candidate.materializable;
+  const copy = action("复制提示词", async () => {
+    try {
+      const outcome = await copyOrCacheReferences([candidate], parsed.resultSetId, refreshDetailState, () => view.dialog.open);
+      if (!view.dialog.open) return;
+      view.status.textContent = outcome === "copied"
+        ? "已复制提示词。AI 无法读取本机文件时，请上传提示词列出的材料。"
+        : "未缓存的参考包需要先下载固定版本，完成后会复制提示词。";
+    } catch (error) {
+      view.status.textContent = error instanceof Error ? error.message : String(error);
+      cache.focus();
+    }
+  }, true);
+  setButtonContent(copy, "copy", "复制提示词", { iconOnly: true });
+  const copyImage = action("复制图片", async () => {
+    try {
+      const image = view.preview.querySelector("img");
+      if (!image?.complete || !image.naturalWidth || !image.src.startsWith("data:")) throw new Error("请等待精确图片加载完成后再复制。");
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("当前浏览器不支持复制图片。");
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("图片转换失败")), "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
+    } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
+  }, true);
+  setButtonContent(copyImage, "image", "复制图片", { iconOnly: true });
+  const light = node("span", undefined, "reference-detail-status");
+  light.setAttribute("aria-live", "polite");
+  light.textContent = "…";
+  actions.prepend(favoriteButton(candidate, parsed.resultSetId), light, cache, copy);
+  actions.insertBefore(copyImage, view.closeButton);
+  for (const control of actions.querySelectorAll<HTMLButtonElement>("button")) {
+    control.classList.add("reference-icon-action");
+    control.dataset.tooltip = control.getAttribute("aria-label") ?? control.title;
+    control.removeAttribute("title");
+  }
+  function refreshDetailState() {
+    void (async () => {
+      try {
+        const state = (await referenceStatuses(parsed.resultSetId, [candidate]))[0];
+        if (state && view.dialog.open) {
+          light.replaceChildren(referenceStatusIcons(state, candidate));
+          if ((state.pack || state.archive === "cached") && view.status.textContent === "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。") {
+            view.status.textContent = "图片与参考包已在本地，可复制提示词交给 AI，或将参考保存到项目。";
+          }
+        }
+      } catch { if (view.dialog.open) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
+    })();
+  }
+  refreshDetailState();
+  return view;
+}
+function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement) {
+  const view = openLocalDetail(parsed, candidate, opener, () => queueMicrotask(() => {
+    if (!document.querySelector("dialog[open]") && page === "discover" && opener.isConnected) {
+      opener.scrollIntoView?.({ block: "nearest" });
+    }
+  }));
+  mountDetailNavigation(view.dialog, parsed.candidates.indexOf(candidate), parsed.candidates.length, index => {
+    if (page !== "discover" || !browsing.isShowing(parsed)) return;
+    const next = parsed.candidates[index];
+    const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === next?.candidateId);
+    const nextOpener = card?.querySelector<HTMLButtonElement>(".preview-button");
+    if (!next || !nextOpener) return;
+    // Retire the old DOM and its candidate-bound callbacks first. The target
+    // opens a fresh preview; a late receipt cannot become its save action.
+    view.dialog.addEventListener("close", () => {
+      if (page === "discover" && browsing.isShowing(parsed) && nextOpener.isConnected && !document.querySelector("dialog[open]")) {
+        openGalleryDetail(parsed, next, nextOpener);
+      }
+    }, { once: true });
+    view.dialog.close();
+  });
+}
 function display(parsed: SearchResult) {
   browsing.show(parsed);
   renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: browsing.selection,
@@ -265,79 +404,7 @@ function display(parsed: SearchResult) {
       }
       refreshSelection();
     },
-    onDetail: (candidate, _elements, opener) => {
-      const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save",
-        onOpenLink: async (url) => safeLink(url),
-        onRequestExactPreview: (view) => void run(() => exactPreview(parsed.resultSetId, candidate, view, refreshDetailState), view.confirmButton),
-        onRequestAgentReview: () => {},
-      });
-      view.dialog.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
-      const colors = mountColorPanel({
-        document,
-        preview: view.preview,
-        hasCode: candidate.codeStatus !== "none",
-        loadCodeColors: () => api<ReferenceCodeColors>("reference-colors", { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }),
-        onCacheCode: (done) => void run(async () => {
-          await openReferenceCache([candidate], parsed.resultSetId, () => { refreshDetailState(); done(); });
-        }),
-      });
-      view.dialog.addEventListener("close", () => colors.dispose(), { once: true });
-      const actions = view.dialog.querySelector(".detail-toolbar-actions")!;
-      const cache = action("下载代码", async () => { await openReferenceCache([candidate], parsed.resultSetId, refreshDetailState); }, true);
-      setButtonContent(cache, "download", "下载代码", { iconOnly: true });
-      cache.disabled = !candidate.materializable;
-      const copy = action("复制提示词", async () => {
-        try {
-          const outcome = await copyOrCacheReferences([candidate], parsed.resultSetId, refreshDetailState);
-          view.status.textContent = outcome === "copied"
-            ? "已复制提示词。AI 无法读取本机文件时，请上传提示词列出的材料。"
-            : "未缓存的参考包需要先下载固定版本，完成后会复制提示词。";
-        } catch (error) {
-          view.status.textContent = error instanceof Error ? error.message : String(error);
-          cache.focus();
-        }
-      }, true);
-      setButtonContent(copy, "copy", "复制提示词", { iconOnly: true });
-      const copyImage = action("复制图片", async () => {
-        try {
-          const image = view.preview.querySelector("img");
-          if (!image?.complete || !image.naturalWidth || !image.src.startsWith("data:")) throw new Error("请等待精确图片加载完成后再复制。");
-          const canvas = document.createElement("canvas");
-          canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-          const context = canvas.getContext("2d");
-          if (!context) throw new Error("当前浏览器不支持复制图片。");
-          context.drawImage(image, 0, 0);
-          const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("图片转换失败")), "image/png"));
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
-        } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
-      }, true);
-      setButtonContent(copyImage, "image", "复制图片", { iconOnly: true });
-      const light = node("span", undefined, "reference-detail-status");
-      light.setAttribute("aria-live", "polite");
-      light.textContent = "…";
-      actions.prepend(favoriteButton(candidate, parsed.resultSetId), light, cache, copy);
-      actions.insertBefore(copyImage, view.closeButton);
-      for (const control of actions.querySelectorAll<HTMLButtonElement>("button")) {
-        control.classList.add("reference-icon-action");
-        control.dataset.tooltip = control.getAttribute("aria-label") ?? control.title;
-        control.removeAttribute("title");
-      }
-      function refreshDetailState() {
-        void (async () => {
-          try {
-            const state = (await referenceStatuses(parsed.resultSetId, [candidate]))[0];
-            if (state && view.dialog.isConnected) {
-              light.replaceChildren(referenceStatusIcons(state, candidate));
-              if ((state.pack || state.archive === "cached") && view.status.textContent === "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。") {
-                view.status.textContent = "图片与参考包已在本地，可复制提示词交给 AI，或将参考保存到项目。";
-              }
-            }
-          } catch { if (view.dialog.isConnected) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
-        })();
-      }
-      refreshDetailState();
-    },
+    onDetail: (candidate, _elements, opener) => openGalleryDetail(parsed, candidate, opener),
   });
   for (const candidate of parsed.candidates) {
     const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
@@ -379,12 +446,13 @@ function display(parsed: SearchResult) {
   }
   if (parsed.candidates.length) void run(() => refreshReferenceCards(parsed));
 }
-function displayResult(value: CallToolResult) {
+function readSearchPage(value: CallToolResult) {
   requireResult(value);
   const parsed = parseSearchResult(value.structuredContent, value._meta);
   if (!parsed) throw new Error("无法读取候选图片列表");
-  display(parsed);
+  return parsed;
 }
+function displayResult(value: CallToolResult) { display(readSearchPage(value)); }
 function galleryArgs() {
   const provider = el<HTMLSelectElement>("search-provider").value;
   const customTag = el<HTMLSelectElement>("search-custom-tag").value;
@@ -461,6 +529,7 @@ async function exactPreview(resultSetId: string, candidate: Candidate, view: Det
   let loaded = false;
   mountExactPreviewImage({ document, elements: view, dataUrl: image.url, alt: candidate.title,
     onLoaded: () => {
+      if (!view.dialog.open) { view.confirmButton.disabled = true; return; }
       loaded = true;
       setButtonContent(view.confirmButton, "save", "保存到项目", { iconOnly: true });
       view.confirmButton.removeAttribute("title");

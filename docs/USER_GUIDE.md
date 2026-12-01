@@ -642,6 +642,8 @@ Use “编辑标签” (Edit tags) on a gallery card or image detail, including 
 
 Use ☆ on a gallery card or template detail to save that exact version; ★ removes it. The macOS and local Web clients include a **Favorites (收藏)** page with search by title, source and application, and an action to reopen the template for preview/use.
 
+On the local Web client, **查看模板** opens the starred version directly in Favorites without replacing your gallery page or selections. In a gallery detail, use **上一张 / 下一张** or the arrow keys to compare items on the current page. Closing returns focus to the last card viewed. Stepping to a neighbor does not select it, confirm its preview or save it.
+
 Favorites are stored in the machine-local user configuration, survive restarts and are independent of preview/archive caches. Provider identities and exact versions stay separate. If the original version is withdrawn, updated or its source disabled, opening it reports an error and retains the bookmark; remove it or explicitly star a new version from the gallery. Starring does not download archives, execute code, select plotting references or grant preview/materialization approval.
 
 ## Client updates

@@ -240,6 +240,8 @@ html.dialog-open .local-main { overflow: hidden; }
 .local-client .reference-icon-action:hover { filter: none; }
 .reference-detail-status { display: inline-flex; align-items: center; }
 .local-client .detail-toolbar-actions { align-items: center; flex-shrink: 0; }
+.detail-navigation { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 8px 0; color: #536359; font-size: 13px; }
+.local-client .detail-navigation button { padding: 5px 12px; font-size: 13px; }
 .detail-toolbar-actions [data-tooltip]::after { bottom: auto; top: calc(100% + 9px); left: auto; right: 0; }
 @media (max-width: 600px) {
   .local-client .detail-toolbar { flex-wrap: wrap; }
