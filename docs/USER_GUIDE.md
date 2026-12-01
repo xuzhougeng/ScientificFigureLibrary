@@ -42,7 +42,8 @@ Appendices:
 
 ## 1. Scope and boundaries
 
-SFL is a **local-first** stdio MCP server plus an MCP App. It collects your
+SFL is a **local-first** figure and code library with a desktop client and
+an MCP interface for external agents. It collects your
 scientific figures and their code into one global Library on your machine,
 publishes reviewed Releases that can never be mutated, and reuses those exact
 templates across projects and hosts.
@@ -102,8 +103,10 @@ to guide those behaviors; see [section 9](#9-advanced-reference).
 
 ## 2. Install and first-run setup
 
-**Prerequisites (you):** Node.js 22 or newer; any stdio MCP host (Wisp
-Science, Claude Science, Codex, Claude Code, Cursor, Pi, dsh, and others).
+**To browse on your own**, [install the standard local client](INSTALL_LOCAL.md).
+It includes Node and does not require an MCP host. **To use a coding agent**,
+use **连接外部工具** in the installed client or install a host integration as
+described below. Do not register both for the same host.
 
 ### 2.1 Installation
 
@@ -127,14 +130,21 @@ Do not register both a bare MCP configuration and a plugin for the same server.
 
 ### 2.2 First-run setup: bind two directories
 
-A fresh install stays in `setup_required` until two directories are bound.
-The **global Library** (绘图仓库) is the single machine-wide one; the **Local
-workspace** is the working directory on the project side.
+A fresh install reports `setup_required` until both directories are bound.
+The **global Library** stores images, code and versions across projects. The
+**Local workspace** is a separate SFL working directory, not the destination
+where you will later save a template. For a new workspace choose a new or
+empty folder; a nonempty folder must already be a recognized SFL workspace.
+
+In the local Web client, open **设置 → 本机目录**. Choose or type the missing
+absolute path, inspect its plan, then confirm. The Library and workspace
+are set independently; a path marked **已设置** need not be confirmed again.
+If you are connecting from an agent instead, use this sequence:
 
 | Step | Who | Tool / action |
 | --- | --- | --- |
 | 1. Check status | Host model | Call `figure_library_source_status` or `figure_library_open`; expect `setup_required` |
-| 2. You provide two **absolute paths** | You | e.g. `D:\figure-library` and the current project folder; do not casually use the project as the global Library |
+| 2. Provide each missing **absolute path** | You | e.g. `D:\figure-library` for the Library and `D:\figure-workspace` for a new workspace |
 | 3. Plan the binding | Host model | Show the exact directories and plan; do not apply before confirmation; tool names are in section 9.5 |
 | 4. Confirm the paths | You | Verify the displayed paths before confirming |
 | 5. Apply the binding | Host model | Apply the confirmed plans in the same server session |
@@ -148,6 +158,16 @@ an admin override only; daily use does not need it.
 ---
 
 ## 3. Browse, search, and submit plotting tasks
+
+**In the local Web client:** open **图库**, search, or expand **筛选** to
+combine source, domain and figure type. Custom tags appear after you create
+one; data features refine a keyword search. **清除筛选** keeps the search
+text. A no-match result offers **清除条件，查看全部**; a failed request offers
+**重试** without clearing the inputs. Click an image for details, or click
+titles to select up to 12 references across pages for copying prompts.
+**取消选择** clears that selection; the star is a separate, persistent favorite.
+
+**In an agent host:**
 
 The core discipline is **select the template(s), submit the plotting task,
 then inspect the exact preview and confirm before materialization**.
@@ -404,8 +424,8 @@ submission bundle) should likewise be requested from the host model directly.
 
 **A call returns `setup_required`.**
 The global Library or the Local workspace is not bound. Follow
-[section 2.2](#22-first-run-setup-bind-two-directories) with two absolute
-paths, using Plan/Apply.
+[section 2.2](#22-first-run-setup-bind-two-directories) for the missing path(s),
+using Plan/Apply.
 
 **Search returns few or no results?**
 Check in order: ① default search only covers Local Published → FigureYa →
@@ -575,7 +595,7 @@ bar template from Open Figure Modules
 | # | You | Host model | SFL server |
 | --- | --- | --- | --- |
 | 1 | Send the install request (section 2.1 prompt) | Install per QUICKSTART and register the MCP server | — |
-| 2 | Provide two absolute paths, e.g. `D:\figure-library` and the project folder | Plan the binding, show paths, Apply after your confirmation | Validate paths, write the locator, enable writes |
+| 2 | Provide missing paths, e.g. `D:\figure-library` and a new `D:\figure-workspace` | Plan the binding, show paths, Apply after your confirmation | Validate paths, write the locator, enable writes |
 | 3 | Ask to search Open Figure Modules for `sc-celltype-grouped-stacked-bar` | `figure_library_search`, present candidate cards, then **stop and wait for your pick** | Return candidates with thumbnails and `exactSelector` |
 | 4 | Open the details, exact-preview, confirm that card | Use `preview_exact`/`confirm_selection` (or the headless pair) per host capability | Issue the one-time `previewReceipt` |
 | 5 | Confirm the materialization plan | `figure_library_plan_materialize` → your confirmation → `figure_library_apply_materialize` into your explicitly supplied absolute destination | Validate receipt and plan, copy the `template` file set, write `template.lock.json` |
@@ -622,6 +642,13 @@ Use ☆ on a gallery card or template detail to save that exact version; ★ rem
 Favorites are stored in the machine-local user configuration, survive restarts and are independent of preview/archive caches. Provider identities and exact versions stay separate. If the original version is withdrawn, updated or its source disabled, opening it reports an error and retains the bookmark; remove it or explicitly star a new version from the gallery. Starring does not download archives, execute code, select plotting references or grant preview/materialization approval.
 
 ## Client updates
+
+On Windows/Linux, **设置 → 系统代理** controls this user's local GitHub
+connection. Enable it and leave the address blank for automatic detection,
+or enter a loopback HTTP proxy to pin it. Save or discard changes before
+testing: the test checks the saved configuration, not a draft. A change
+from another process does not overwrite an open draft; discard the draft to
+load that newer revision. Remote hosts need their own settings.
 
 External MCP clients can inspect shared same-user/machine proxy settings with
 `figure_library_network_status`, probe the fixed SFL GitHub release endpoint with

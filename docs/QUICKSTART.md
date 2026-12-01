@@ -1,17 +1,34 @@
 # Scientific Figure Library quickstart
 
-SFL is a **local-first** stdio MCP server with an optional MCP App. You bind one Library
-directory on disk, publish reviewed figure+code Releases there, then search and
-materialize those exact templates into projects. It never executes plotting
-code.
+Choose the task you want to do first. The local app and a host on the same
+machine can use the same explicitly bound Library; neither executes plotting code.
 
-Optional extra catalogs may be enabled later. They do not replace the local
-Library.
+## Browse on this computer
 
-## Requirements
+1. [Install the standard package for your OS](INSTALL_LOCAL.md). It includes
+   Node; choose `no-node` only to reuse an existing Node.js 22+ installation.
+2. Launch SFL. If setup asks for a directory, open **设置 → 本机目录**.
+   Choose a Library for your images, code and versions, and a workspace for
+   working files. For a new workspace, choose an empty or new directory, not an
+   arbitrary existing project. In the local Web client each path has its own
+   plan and confirmation; leave already-bound paths alone.
+3. Open **图库** and search for a figure, for example `volcano plot`. On the
+   local Web client, expand **筛选** to narrow results; click a thumbnail for
+   details or a title to select it. No MCP host or AI account is required.
 
-- Node.js 22 or newer
-- An MCP host: Wisp Science, Claude Science, Codex, Claude Code, Cursor, Pi, DeepSeek Harness (dsh), or any stdio client
+## Connect a coding agent
+
+- **Already have the local app?** Open **连接外部工具**, select your host and
+  copy its configuration. Keep the installed app in place: the host starts
+  its own server using those executable paths. Restart the host and go to
+  [First session](#first-session). You don't need a second server registration.
+- **Using a host without the app?** Use Node.js 22+ and choose only your
+  host's instructions: [Pi](#pi), [dsh](#deepseek-harness-dsh), [Wisp](#wisp-science),
+  [Cursor](#cursor), or [a source build for a stdio host](#from-source).
+  For Wisp and Cursor, use the matching plugin ZIP from the
+  [release assets](https://github.com/xuzhougeng/ScientificFigureLibrary/releases)
+  or build it as shown below. A plugin and a bare MCP configuration in the
+  same host expose duplicate tools.
 
 ## From source
 
@@ -121,17 +138,15 @@ requires verification in the actual host; MCP resource URIs are not browser URLs
 
 1. Call `figure_library_open` or `figure_library_source_status`. A new install
    returns `setup_required` until both roots exist.
-2. If setup is required, ask for two absolute directories: the global Library
-   (绘图仓库) and the Local workspace (本地工作区). Do not use the current
-   project folder unless the user names it. Plan/Apply
-   `figure_library_plan_bind_global` and `figure_library_plan_bind_workspace`
-   after the user confirms each path.
-3. Import a figure/code pair if the local library is empty, review it, and
-   publish a Release.
-4. After both binds succeed, call `figure_library_open` or
-   `figure_library_search` against Local Published.
-5. Wait for the user to confirm one exact card.
-6. Materialize only after a preview receipt: `figure_library_plan_materialize`
-   then `figure_library_apply_materialize`.
+2. Ask for an **absolute path only for each missing binding**. Plan the global
+   Library with `figure_library_plan_bind_global`, or the workspace with
+   `figure_library_plan_bind_workspace`; apply each plan only after the user
+   confirms that path. Never substitute the current project by default.
+3. Ask for a figure you need and show the candidate images. An empty personal
+   Library does not prevent searching the bundled catalogs. To search for your
+   own figure in Local Published, import, review and publish its local Release.
+4. Stop here if you only wanted inspiration. To copy a template into a project,
+   review the exact preview, obtain its confirmation receipt, and show the
+   `figure_library_plan_materialize` plan. Apply only after approval.
 
 Full contract: [PROTOCOL.md](PROTOCOL.md).

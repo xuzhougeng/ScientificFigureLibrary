@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/sfl-banner.svg" alt="Scientific Figure Library — local-first MCP App for your scientific figures on Claude Science and Wisp Science." width="100%" />
+  <img src=".github/assets/sfl-banner.svg" alt="Scientific Figure Library — a local-first library for scientific figures and their code." width="100%" />
 </p>
 
 # Scientific Figure Library
@@ -12,26 +12,14 @@
 [Releases](https://github.com/xuzhougeng/ScientificFigureLibrary/releases) ·
 [Wisp Science](https://github.com/xuzhougeng/wisp-science)
 
-Scientific Figure Library (SFL) is a **local-first MCP server and MCP App** for
-**your scientific figures**. You import a figure and its code, review them,
-publish an immutable Release to **one global Library on your machine**, then
-reuse that exact template across projects in **Claude Science**, **Wisp Science**,
-**Codex**, **Cursor**, **Pi**, **dsh**, and other stdio MCP hosts.
+Scientific Figure Library is a **local-first library for scientific figures and their code**. Browse references yourself or give a coding agent access to the same library. SFL does not execute plotting code.
 
-The Library stays on disk you choose. Nothing is copied into every project
-until you confirm a materialization. The server does **not** execute plotting
-code and does not contain a second model: the host agent inspects files; SFL
-hashes, versions, gates, and publishes them.
+| What do you want to do? | Start here |
+| --- | --- |
+| Browse figures, save favorites, or add your own image and code | [Install the local client](docs/INSTALL_LOCAL.md). Choose the standard package for your system; it includes Node. No agent or MCP setup is needed. |
+| Find and reuse a figure from a coding agent | If the local app is installed, open **连接外部工具 (Connect external tools)** and choose your host. Otherwise use the [agent quickstart](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#connect-a-coding-agent). Choose one connection method, not both. |
 
-The default retrieval order is **Local Published → FigureYa → Open Figure
-Modules → enabled dynamic personal Providers**. The bundled Community snapshot
-is retained for explicit compatibility, but is frozen and excluded from default
-search (`includeInDefaultSearch: false`). The source of truth for your own
-figures is always **Local Published**.
-
-A bundled extra catalog may currently contain zero releases after an authorized
-redaction; that is a healthy empty source, not a failure, and default search
-continues across other providers.
+You choose where your Library lives. Publishing a reviewed revision makes it reusable across projects; it does not publish it to GitHub. Saving an exact template into a project is a separate, confirmed action.
 
 <p align="center">
   <img src="docs/assets/sfl-gallery.png" alt="Scientific Figure Library MCP App: browse locally published scientific figure templates, then confirm one exact Release before materializing it." width="100%" />
@@ -45,80 +33,19 @@ Separate native macOS Apple Silicon and Intel DMGs, a per-user Windows installer
 
 ## Install with a coding agent
 
-Node.js 22+ is required. Do not execute user plotting code. After install, bind
-one global Library directory on disk; if `setup_required`, also bind a Local
-workspace before searching.
+Use the instructions for the host **where the agent runs**. An installed app can generate its own connection configuration; moving its installation directory changes those paths. Installing a second SFL plugin in the same host duplicates tools.
 
 ### Pi
 
-Install the published npm package. Do not `pi install` a GitHub URL or git
-clone: the repository does not contain `dist/`, so MCP cannot start.
-
-```bash
-pi install npm:pi-mcp-adapter
-pi install npm:scientific-figure-library
-```
-
-Restart Pi. The package loads the `figure-library` Skill and registers the
-stdio MCP server through pi-mcp-adapter. If you already copied a local SFL app
-MCP config into `~/.config/mcp/mcp.json` or `.mcp.json`, skip
-`pi install npm:scientific-figure-library` — that duplicates tools.
-
-Paste this request:
-
-```text
-Install Scientific Figure Library for Pi.
-Run: pi install npm:pi-mcp-adapter
-Then: pi install npm:scientific-figure-library
-Restart Pi. Do not clone the GitHub repo and do not add a second
-figure-library MCP entry. First test: figure_library_get_skill, then
-figure_library_source_status. If setup_required, bind the global Library
-and Local workspace. Tell me when I need to restart Pi.
-```
+[Install the npm package and MCP adapter](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#pi). A source checkout is not a built Pi package.
 
 ### DeepSeek Harness (dsh)
 
-`--profile` is required. Use `web` unless you run another profile.
-
-```bash
-dsh plugin --profile web add scientific-figure-library
-```
-
-Restart the profile (`dsh --profile web` or `dsh web`). The bundle registers
-the Skill and mounts `@deepseek-ai/dsh-mcp-client` against this package. If you
-already added a dsh MCP client row for a local SFL app, do not also run
-`dsh plugin add scientific-figure-library`.
-
-Paste this request:
-
-```text
-Install Scientific Figure Library for DeepSeek Harness.
-Run: dsh plugin --profile web add scientific-figure-library
-Restart the web profile. Do not clone the GitHub repo and do not add a
-second figure-library MCP row. First test: figure_library_get_skill, then
-figure_library_source_status. If setup_required, bind the global Library
-and Local workspace. Tell me when I need to restart dsh.
-```
+[Add the npm package to the profile you use](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#deepseek-harness-dsh).
 
 ### Claude, Codex, Cursor, Wisp, or another stdio host
 
-Give the agent this repository and the following request:
-
-```text
-Install Scientific Figure Library from
-https://github.com/xuzhougeng/ScientificFigureLibrary.
-
-Follow docs/QUICKSTART.md. Prefer a GitHub Release ZIP when one is published.
-Node.js 22+ is required. Register the stdio MCP server as figure-library
-pointing at dist/index.js. For Wisp Science, use npm run package:wisp and
-install the generated plugin. For Cursor, use npm run package:cursor and unzip
-into ~/.cursor/plugins/local/figure-library/. Bind one global Library directory on disk.
-Do not execute user plotting code. First test: open or source_status; if
-setup_required, bind the global Library and Local workspace before searching.
-Tell me when I need to grant folder access or start a new host session.
-```
-
-Manual steps: [docs/QUICKSTART.md](docs/QUICKSTART.md).
+[Connect your host](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#connect-a-coding-agent). Then try the [first search](#first-success).
 
 ## What is included
 
@@ -154,15 +81,15 @@ rewrite their content or the bundled FigureYa catalog.
 ## First success
 
 ```text
-Call figure_library_source_status. If writes are disabled, help me bind one
-absolute global Library directory (plan then apply after I confirm the path).
-Open the workbench and search my Local Published templates. Wait for me to
-confirm one card. Then plan materialization into an empty folder I specify.
-Do not execute R or Python. Do not redraw the figure.
+Call figure_library_source_status. If setup_required, ask me only for a missing
+Library or workspace path and show its plan before binding it. Search for a
+volcano plot and show the candidate images. Don't save files or run code.
 ```
 
-If the local library is empty, import a figure/code pair, review it, and
-publish a Release before searching. Full contract: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+You don't need to publish anything to search the bundled catalogs. To find
+**your own** figure in Local Published, import it, review it and publish a local
+Release. The frozen Community catalog remains explicit-only. Full contract:
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Develop from source
 
