@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import { addAbortListener } from "node:events";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Duplex } from "node:stream";
 import tls from "node:tls";
@@ -134,13 +135,24 @@ function httpsGetViaConnect(url: string, proxyHref: string, init: RequestInit): 
   });
 }
 
-async function fetchViaLoopbackProxy(url: string, proxyHref: string, init: RequestInit): Promise<Response> {
+async function fetchViaLoopbackProxy(input: string | URL | Request, proxyHref: string, init: RequestInit): Promise<Response> {
+  const url = input instanceof Request ? input.url : String(input);
+  // Undici's parent abort listener holds its dependent controller weakly.
+  // A Request's signal alone does not keep that controller alive. Keep the
+  // chosen owner in the abort callback until the complete operation settles.
+  const owner = init.signal === undefined && input instanceof Request ? input : init.signal;
+  const source = owner instanceof Request ? owner.signal : owner;
   const deadline = new AbortController();
+  const forwardAbort = () => deadline.abort(owner instanceof Request ? owner.signal.reason : owner?.reason);
+  if (source?.aborted) forwardAbort();
+  const subscription = source && !source.aborted ? addAbortListener(source, forwardAbort) : undefined;
   const timer = setTimeout(() => deadline.abort(new Error(`proxy fetch timed out after ${DEFAULT_TIMEOUT_MS}ms`)), DEFAULT_TIMEOUT_MS);
-  const signal = init.signal ? AbortSignal.any([init.signal, deadline.signal]) : deadline.signal;
   try {
-    return await followProxyRedirects(url, proxyHref, { ...init, signal });
-  } finally { clearTimeout(timer); }
+    return await followProxyRedirects(url, proxyHref, { ...init, signal: deadline.signal });
+  } finally {
+    subscription?.[Symbol.dispose]();
+    clearTimeout(timer);
+  }
 }
 
 async function followProxyRedirects(url: string, proxyHref: string, init: RequestInit): Promise<Response> {
@@ -175,7 +187,5 @@ export async function fetchWithOptionalProxy(
   // it must not be confused with a missing snapshot and re-read mid-redirect.
   const proxy = snapshot ? snapshot.proxy : await networkProxySnapshot();
   if (!proxy) return fetch(input, init);
-  const url = input instanceof Request ? input.url : String(input);
-  const signal = init.signal === undefined && input instanceof Request ? input.signal : init.signal;
-  return fetchViaLoopbackProxy(url, proxy, { ...init, signal });
+  return fetchViaLoopbackProxy(input, proxy, init);
 }

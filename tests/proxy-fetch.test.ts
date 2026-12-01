@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs/promises";
@@ -7,6 +8,8 @@ import tls from "node:tls";
 import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { resetNetworkAccessForTests, setNetworkAccessForTests } from "../src/network-access.ts";
 import { testNetworkAccess } from "../src/network-probe.ts";
 import { fetchWithOptionalProxy } from "../src/proxy-fetch.ts";
@@ -203,13 +206,38 @@ test("the default whole-operation deadline covers TLS even without a caller sign
   await assertClosed(fixture.sockets);
 });
 
-test("a Request object's signal cancels TLS and releases its socket", async t => {
+const requestGcTest = "a Request object's signal survives GC, cancels TLS and releases its socket";
+test(requestGcTest, async t => {
+  if (!global.gc) {
+    // Only this worker needs explicit GC. Keep the standard test runner and
+    // its isolated environment for all other cases.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    await promisify(execFile)(process.execPath, ["--expose-gc", "--test", "--test-name-pattern", requestGcTest,
+      fileURLToPath(import.meta.url)], { env, windowsHide: true });
+    return;
+  }
   const fixture = await proxyFixture(t, "tls");
   const controller = new AbortController();
-  const rejected = assert.rejects(within(fetchWithOptionalProxy(new Request("https://api.github.com/start", { signal: controller.signal }))), /aborted/u);
+  // Do not retain the Request in the test: keeping it alive is the transport's job.
+  const rejected = assert.rejects(fetchWithOptionalProxy(new Request("https://api.github.com/start", { signal: controller.signal })), /aborted/u);
   await within(fixture.reached);
+  for (let i = 0; i < 4; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    global.gc();
+  }
   controller.abort();
-  await rejected;
+  await within(rejected);
+  await assertClosed(fixture.sockets);
+});
+
+test("an explicit init signal including null overrides an already-aborted Request signal", async t => {
+  const fixture = await proxyFixture(t, "success");
+  const request = new Request("https://api.github.com/start", { signal: AbortSignal.abort() });
+  for (const signal of [new AbortController().signal, null]) {
+    assert.equal(await (await within(fetchWithOptionalProxy(request, { signal }))).text(), "fixture bytes");
+  }
+  assert.equal(fixture.requests(), 2);
   await assertClosed(fixture.sockets);
 });
 
