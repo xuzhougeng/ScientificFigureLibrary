@@ -1,3 +1,4 @@
+import { gitBlobSha1 } from "../src/git-blob.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -10,7 +11,6 @@ import { strToU8, zipSync } from "fflate";
 import { CatalogIndex } from "../src/catalog.ts";
 import { buildSearchIntent } from "../src/search-ranking.ts";
 import {
-  gitBlobSha1,
   figureYaMaterializePlanDigest,
   inspectFigureYaSourcePack,
   materializeFigureYaTemplate,

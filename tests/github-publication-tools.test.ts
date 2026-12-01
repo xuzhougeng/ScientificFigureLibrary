@@ -1,3 +1,4 @@
+import type { GhCommandResult, GhRunner } from "../src/github-client.ts";
 import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,8 +14,6 @@ import {
   // personal repo is reported by auth status
   GitHubPublicationService,
   defineGitHubPublicationOperations,
-  type GhCommandResult,
-  type GhRunner,
 } from "../src/github-publication-tools.ts";
 import { PERSONAL_MODULE_REPOSITORY } from "../src/module-catalog.ts";
 

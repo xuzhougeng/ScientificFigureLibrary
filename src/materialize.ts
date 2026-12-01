@@ -1,3 +1,4 @@
+import { gitBlobSha1 } from "./git-blob.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -153,13 +154,6 @@ async function download(url: string): Promise<Uint8Array> {
     offset += chunk.length;
   }
   return bytes;
-}
-
-export function gitBlobSha1(bytes: Uint8Array): string {
-  return createHash("sha1")
-    .update(`blob ${bytes.byteLength}\0`)
-    .update(bytes)
-    .digest("hex");
 }
 
 function verifyArchive(

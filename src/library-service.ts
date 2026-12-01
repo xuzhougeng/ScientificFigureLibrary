@@ -578,7 +578,7 @@ export interface LibraryServiceOptions {
   personalModuleRoot?: string;
   officialOpenFigure?: import("./open-figure-official-source.ts").OfficialOpenFigureSourceManager;
   /** Internal transport injection for deterministic publication integration tests. */
-  openFigurePr?: { ghRunner: import("./github-publication-tools.ts").GhRunner; receiptDirectory: string };
+  openFigurePr?: { ghRunner: import("./github-client.ts").GhRunner; receiptDirectory: string };
 }
 
 export async function createLibraryService(options: LibraryServiceOptions = {}) {

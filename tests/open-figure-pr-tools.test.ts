@@ -22,7 +22,7 @@ import {
   type SimilarSearchResult,
 } from "../src/open-figure-pr-tools.ts";
 import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID, localPublishedExactSelector } from "../src/providers.ts";
-import type { GhCommandResult, GhRunner } from "../src/github-publication-tools.ts";
+import type { GhCommandResult, GhRunner } from "../src/github-client.ts";
 import {
   VersionedTemplateLibrary,
   type VersionedTemplateCandidate,
