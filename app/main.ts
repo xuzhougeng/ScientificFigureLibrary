@@ -107,17 +107,17 @@ setButtonContent(reexpand, "expand", "重新展开", {
   title: "从画中画重新展开候选工作台",
 });
 
-const browsing = new BrowsingSession();
+let browsing = new BrowsingSession();
 type ScopedSelection = { resultSetId: string; candidate: Candidate };
 let activeDetail: DetailViewElements | undefined;
 
-const DEFAULT_TITLE = "选择科学绘图模板";
-const DEFAULT_HINT = "点击卡片或标题即可勾选；详情用「查看详情」按钮打开";
-const DEFAULT_EMPTY = "请在对话中上传图片或数据，也可以直接描述想画的图。";
-const SETUP_TITLE = "先完成本机绑定";
-const SETUP_HINT = "绑定完成前请先在对话里指定两个绝对目录";
-const SETUP_EMPTY =
-  "新安装需要先指定全局「绘图仓库」和「本地工作区」两个绝对目录。不要使用当前项目目录，除非你明确指定。Agent 会先给出只读 Plan，确认后再写入本机 locator。";
+const heading = document.querySelector<HTMLElement>("#app h1")!;
+const hint = document.querySelector<HTMLElement>(".hint")!;
+const emptyText = empty.querySelector<HTMLElement>("span:last-child")!;
+const welcomeTitle = heading.textContent!;
+const welcomeHint = hint.textContent!;
+const welcomeMessage = emptyText.textContent!;
+const pagination = document.getElementById("pagination")!;
 
 function parseSetup(content: unknown) {
   if (!content || typeof content !== "object") return undefined;
@@ -145,27 +145,24 @@ function parseSetup(content: unknown) {
   return undefined;
 }
 
-function applyFirstRunSetup(content: unknown, options: { hasCandidates?: boolean } = {}) {
-  const setup = parseSetup(content);
-  const required = setup?.required === true && !options.hasCandidates;
-  root.dataset.setupRequired = required ? "true" : "false";
-  const title = document.querySelector("#app h1");
-  const hint = document.querySelector(".hint");
-  const emptyText = empty.querySelector("span:last-child");
-  if (required) {
-    if (title) title.textContent = SETUP_TITLE;
-    if (hint) hint.textContent = SETUP_HINT;
-    if (emptyText) emptyText.textContent = SETUP_EMPTY;
-    empty.hidden = false;
-    query.textContent = "等待绑定本机目录";
-    status.textContent = "尚未绑定本机绘图仓库或工作区。请在对话中提供两个绝对目录。";
-    return;
-  }
-  if (!options.hasCandidates) {
-    if (title) title.textContent = DEFAULT_TITLE;
-    if (hint) hint.textContent = DEFAULT_HINT;
-    if (emptyText) emptyText.textContent = DEFAULT_EMPTY;
-  }
+// Setup information may arrive after search via the background status probe.
+// Only an explicit welcome result can take an already-browsed page back to setup.
+function showWelcome(setup: NonNullable<ReturnType<typeof parseSetup>>) {
+  root.dataset.setupRequired = String(setup.required);
+  const missing = setup.missingConfirmations;
+  const directories = missing.length === 1 && missing[0] === "globalLibraryDirectory" ? "全局图库目录"
+    : missing.length === 1 && missing[0] === "localWorkspaceDirectory" ? "本地工作区目录"
+    : "全局图库与本地工作区";
+  heading.textContent = setup.required ? "设置本机图库" : welcomeTitle;
+  hint.textContent = setup.required ? "请回到对话指定目录" : welcomeHint;
+  emptyText.textContent = setup.required
+    ? `请在对话中给出${directories}的完整路径。助手会先列出绑定计划，只有你确认后才会保存。`
+    : welcomeMessage;
+  query.textContent = setup.required ? "尚未完成目录绑定" : "等待对话中的搜索";
+  status.textContent = setup.required ? "不会自动选择当前项目目录。" : "搜索结果会显示在这里。浏览不会选择模板，也不会写入项目。";
+  empty.hidden = false;
+  pagination.hidden = true;
+  plotSetBar.hidden = true;
 }
 
 function refreshPlotSetBar(animateCount = false) {
@@ -177,6 +174,7 @@ function refreshPlotSetBar(animateCount = false) {
     canSubmit: Boolean(browsing.current) && updateModelContextAvailable(),
     animateCount,
   });
+  plotSetBar.hidden = !browsing.current?.candidates.length && browsing.selection.size === 0;
 }
 
 function record(value: unknown) {
@@ -242,13 +240,18 @@ function updatePagination(result: SearchResult) {
   const pageCount = Math.max(1, Math.ceil(result.pagination.total / result.pagination.pageSize));
   pageStatus.textContent = `第 ${result.pagination.pageIndex || 1} / ${pageCount} 页 · 共 ${result.pagination.total} 个匹配`;
   previous.disabled = result.pagination.pageIndex <= 1;
-  next.disabled = !result.pagination.hasMore;
+  next.disabled = !result.pagination.hasMore || !serverToolsAvailable();
+  pagination.hidden = pageCount === 1;
 }
 
 function render(result: SearchResult) {
   if (activeDetail?.dialog.open) activeDetail.dialog.close();
   browsing.show(result);
-  query.textContent = `“${result.query}” · v${result.libraryVersion} · protocol v${result.materializationProtocolVersion}`;
+  root.dataset.setupRequired = "false";
+  heading.textContent = welcomeTitle;
+  hint.textContent = result.candidates.length ? welcomeHint : "可以回到对话调整搜索";
+  emptyText.textContent = "没有找到匹配的模板。试试更短的图形名称，或请助手列出图库目录供你挑选。";
+  query.textContent = `“${result.query}” · 共 ${result.pagination.total} 个匹配`;
   updatePagination(result);
   renderCandidateCards({
     document,
@@ -293,6 +296,7 @@ function render(result: SearchResult) {
     : updateModelContextAvailable()
       ? "当前 Host 未提供 serverTools；点击卡片或标题勾选 1 到 8 个模板交给 Agent 绘制，或打开详情做单张审核。"
       : "当前 Host 既未提供 serverTools，也未提供 updateModelContext；只能浏览当前页基础详情。";
+  if (!result.candidates.length) status.textContent = "这次关键词搜索没有匹配，不代表图库没有这种图。";
   if (result.diagnosticsDegraded) {
     status.textContent += " 诊断日志处于降级状态。";
   }
@@ -609,9 +613,13 @@ expandBrowse.addEventListener("click", () => void requestWorkbenchMode("fullscre
 keepVisible.addEventListener("click", () => void requestWorkbenchMode("pip"));
 reexpand.addEventListener("click", () => void requestWorkbenchMode("fullscreen"));
 
-const searchResults = createSearchResultReceiver({ current: () => browsing.current, render });
+const receivePages = () => createSearchResultReceiver({ current: () => browsing.current, render });
+let searchResults = receivePages();
+let receivedWelcome = false;
 
 function hydrateInitialHostResult() {
+  // A fresh explicit welcome supersedes any initial globals left by a previous search.
+  if (receivedWelcome && !browsing.current) return;
   const host = window as unknown as { openai?: unknown };
   let globals: unknown;
   try { globals = host.openai; } catch { return; }
@@ -627,8 +635,16 @@ app.ontoolinput = (input) => {
   if (typeof request.query === "string") query.textContent = `“${request.query}”`;
 };
 app.ontoolresult = (result) => {
-  const parsed = searchResults.notification(result);
-  applyFirstRunSetup(result.structuredContent, { hasCandidates: Boolean(parsed?.candidates.length) });
+  if (searchResults.notification(result) || result.isError) return;
+  const setup = parseSetup(result.structuredContent);
+  if (!setup) return;
+  receivedWelcome = true;
+  if (activeDetail?.dialog.open) activeDetail.dialog.close();
+  browsing = new BrowsingSession();
+  searchResults = receivePages();
+  cards.replaceChildren();
+  refreshPlotSetBar();
+  showWelcome(setup);
 };
 app.onhostcontextchanged = applyHostContext;
 
@@ -651,7 +667,10 @@ app
     if (serverToolsAvailable()) {
       void app
         .callServerTool({ name: "figure_library_source_status", arguments: {} })
-        .then((result) => applyFirstRunSetup(result.structuredContent))
+        .then((result) => {
+          const setup = parseSetup(result.structuredContent);
+          if (setup && !browsing.current && !receivedWelcome && !result.isError) showWelcome(setup);
+        })
         .catch((error: unknown) => console.warn("first-run status failed", error));
     } else {
       status.textContent = updateModelContextAvailable()

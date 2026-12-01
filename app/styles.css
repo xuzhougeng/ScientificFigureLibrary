@@ -438,6 +438,8 @@ button[aria-pressed="true"] {
   color: var(--sfl-brand-color-strong);
 }
 
+.pagination[hidden],
+.plot-set-bar[hidden],
 .empty[hidden] {
   display: none;
 }
