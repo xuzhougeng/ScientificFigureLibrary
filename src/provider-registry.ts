@@ -1,3 +1,4 @@
+import { sameNativeTarget } from "./native-target.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -218,14 +219,6 @@ export function providerLibraryBindingDigest(context: CurrentLibraryContext) {
       markerDigest: context.snapshot.markerDigest ?? null,
     }),
   );
-}
-
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
 }
 
 function localIdentity(selector: ExactTemplateSelector) {
@@ -537,7 +530,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
     if (canonicalJson(binding.plannedSelector) !== canonicalJson(binding.exactSelector)) {
       throw new Error("stale Local Published exact selector changed during materialization");
     }
-    if (!sameNativePath(binding.target, path.join(path.dirname(binding.target), identity.templateId))) {
+    if (!sameNativeTarget(binding.target, path.join(path.dirname(binding.target), identity.templateId))) {
       throw new Error("stale Local Published materialization target name");
     }
     const currentPlan = await context.library.versionedLibrary.planMaterializeRevision({
@@ -754,7 +747,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
       throw new Error("stale legacy FigureYa selector was not resolved to SHA-256");
     }
     if (
-      !sameNativePath(
+      !sameNativeTarget(
         binding.target,
         path.join(path.dirname(binding.target), resolved.value.module.moduleId),
       )
@@ -1070,7 +1063,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
       throw new Error("personal module materialization mode inventory is stale");
     }
     if (
-      !sameNativePath(
+      !sameNativeTarget(
         binding.target,
         path.join(path.dirname(binding.target), resolved.value.module.moduleId),
       )

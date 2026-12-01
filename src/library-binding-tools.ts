@@ -8,6 +8,7 @@ import {
   type LibraryWriteLockRecoveryPlanV1,
 } from "./cross-runtime-lock.ts";
 import {
+  sameLibraryBindingPath,
   applyGlobalLibraryBinding,
   planGlobalLibraryBinding,
   type GlobalLibraryBindingPlanV1,
@@ -144,14 +145,6 @@ function failure(prefix: string, error: unknown): CallToolResult {
   return response(outcomeEnvelope("failed", "operation_failed", `${prefix}: ${message}`, "none"));
 }
 
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value);
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
-}
-
 const BindingPlanInput = z.object({
   libraryDirectory: z
     .string()
@@ -280,7 +273,7 @@ export function defineLibraryBindingOperations(options: {
         const bindingContext = runtime.bindingContext();
         if (
           bindingContext.environmentOverrideRoot &&
-          !sameNativePath(input.libraryDirectory, bindingContext.environmentOverrideRoot)
+          !sameLibraryBindingPath(input.libraryDirectory, bindingContext.environmentOverrideRoot)
         ) {
           return response(
             outcomeEnvelope(
@@ -349,14 +342,14 @@ export function defineLibraryBindingOperations(options: {
         const bindingContext = runtime.bindingContext();
         if (
           typeof plan.locatorPath !== "string" ||
-          !sameNativePath(plan.locatorPath, bindingContext.locatorPath)
+          !sameLibraryBindingPath(plan.locatorPath, bindingContext.locatorPath)
         ) {
           throw new Error("binding plan locatorPath does not match this runtime");
         }
         if (
           bindingContext.environmentOverrideRoot &&
           (typeof plan.libraryDirectory !== "string" ||
-            !sameNativePath(plan.libraryDirectory, bindingContext.environmentOverrideRoot))
+            !sameLibraryBindingPath(plan.libraryDirectory, bindingContext.environmentOverrideRoot))
         ) {
           throw new Error("binding blocked by FIGURE_LIBRARY_DIR environment override");
         }
@@ -592,7 +585,7 @@ export function defineLibraryBindingOperations(options: {
         if (!context.snapshot.libraryId) throw new Error("library_not_bound: stable libraryId missing");
         if (
           typeof plan.libraryRoot !== "string" ||
-          !sameNativePath(plan.libraryRoot, context.snapshot.root) ||
+          !sameLibraryBindingPath(plan.libraryRoot, context.snapshot.root) ||
           plan.libraryId !== context.snapshot.libraryId
         ) {
           throw new Error("write-lock recovery plan does not match the current global Library");

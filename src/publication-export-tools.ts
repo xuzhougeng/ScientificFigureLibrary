@@ -1,3 +1,4 @@
+import { targetPathDigest } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -400,12 +401,6 @@ async function requireLibraryContext(context: CurrentLibraryContext): Promise<Li
     throw new Error("stale Library runtime: libraryId changed");
   }
   return { libraryId: marker.value.libraryId, configRevision: context.snapshot.configRevision };
-}
-
-function targetPathDigest(target: string) {
-  let normalized = path.resolve(target).normalize("NFC");
-  if (process.platform === "win32") normalized = normalized.toLocaleLowerCase("en-US");
-  return digest({ schema: "figure-library.native-target-path.v1", platform: process.platform, path: normalized });
 }
 
 function intentPath(context: CurrentLibraryContext, operationId: string) {

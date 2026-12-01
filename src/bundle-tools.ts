@@ -1,3 +1,4 @@
+import { sameNativeTarget } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -114,16 +115,6 @@ const ApplyInput = z.object({
 const ExportApplyInput = ApplyInput.extend({
   expectedTarget: z.string().min(1).max(4_000),
 });
-
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32"
-      ? resolved.toLocaleLowerCase("en-US")
-      : resolved;
-  };
-  return normalize(left) === normalize(right);
-}
 
 export function defineBundleOperations(options: {
   operations: OperationRegistry;
@@ -294,7 +285,7 @@ export function defineBundleOperations(options: {
         if (!plan) return missingPlan("bundle export");
         if (plan.planDigest !== planDigest) throw new Error("planDigest does not match supplied export plan");
         const plannedTarget = path.join(plan.destination, plan.targetName);
-        if (!sameNativePath(expectedTarget, plannedTarget)) {
+        if (!sameNativeTarget(expectedTarget, plannedTarget)) {
           throw new Error("expectedTarget does not match the cached bundle export plan");
         }
         const result = await manager.applyExport(

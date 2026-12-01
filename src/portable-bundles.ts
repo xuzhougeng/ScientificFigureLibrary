@@ -1,3 +1,4 @@
+import { nativeTargetKey } from "./native-target.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -184,9 +185,9 @@ function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+// Bundle replay predates native-target v1: hash the key bytes, not a schema envelope.
 function nativePathDigest(value: string) {
-  const resolved = path.resolve(value).normalize("NFC");
-  return sha256(process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved);
+  return sha256(nativeTargetKey(value));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,3 +1,4 @@
+import { sameNativeTarget, targetPathDigest } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -267,14 +268,6 @@ async function targetMissing(target: string) {
   }
 }
 
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
-}
-
 function validateInventory(
   value: unknown,
   label: string,
@@ -356,16 +349,6 @@ async function inspectMaterializedTarget(target: string) {
   return output.sort((left, right) => compareCanonicalStrings(left.file, right.file));
 }
 
-function targetPathDigest(target: string) {
-  let normalized = path.resolve(target).normalize("NFC");
-  if (process.platform === "win32") normalized = normalized.toLocaleLowerCase("en-US");
-  return digest({
-    schema: "figure-library.native-target-path.v1",
-    platform: process.platform,
-    path: normalized,
-  });
-}
-
 function receiptFile(context: CurrentLibraryContext, providerId: string, operationId: string) {
   return path.join(
     context.snapshot.root,
@@ -396,7 +379,7 @@ async function requireLibraryAuthority(context: CurrentLibraryContext) {
       "library_not_bound: authoritative materialization receipts require a writable global Library",
     );
   }
-  if (!sameNativePath(context.snapshot.root, context.versionedLibrary.root)) {
+  if (!sameNativeTarget(context.snapshot.root, context.versionedLibrary.root)) {
     throw new Error("library runtime and VersionedTemplateLibrary roots disagree");
   }
   const marker = await readLibraryRootMarker(context.snapshot.root);
@@ -1164,7 +1147,7 @@ async function persistAuthoritativeReceipt(input: {
         });
         return prior;
       }
-      if (!sameNativePath(input.plan.target, input.result.target)) {
+      if (!sameNativeTarget(input.plan.target, input.result.target)) {
         throw new Error("materialization result target does not match the public plan");
       }
       const binding = await inspectTargetBinding({
@@ -1511,7 +1494,7 @@ export function defineMaterializationOperations(options: {
         if (plan.providerId !== input.expectedProviderId) {
           throw new Error("expectedProviderId does not match the cached plan");
         }
-        if (!sameNativePath(expectedTarget, plan.target)) {
+        if (!sameNativeTarget(expectedTarget, plan.target)) {
           throw new Error("expectedTarget does not match the cached plan");
         }
         if (!(await targetMissing(plan.target))) throw new Error(`target already exists: ${plan.target}`);

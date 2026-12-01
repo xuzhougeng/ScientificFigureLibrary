@@ -71,7 +71,7 @@ function isAbsoluteForPlatform(value: string, platform: NodeJS.Platform) {
   return pathImplementation(platform).isAbsolute(value);
 }
 
-function samePathForPlatform(left: string, right: string, platform: NodeJS.Platform) {
+export function sameLibraryBindingPath(left: string, right: string, platform = process.platform) {
   const implementation = pathImplementation(platform);
   const normalize = (value: string) => {
     const resolved = implementation.resolve(value);
@@ -1015,7 +1015,7 @@ export async function planGlobalLibraryBinding(options: {
   const libraryDirectory = path.resolve(options.libraryDirectory);
   if (
     options.environmentOverrideRoot &&
-    !samePathForPlatform(options.environmentOverrideRoot, libraryDirectory, process.platform)
+    !sameLibraryBindingPath(options.environmentOverrideRoot, libraryDirectory, process.platform)
   ) {
     throw new Error(
       "binding blocked by FIGURE_LIBRARY_DIR environment override: the explicit target differs",
