@@ -2792,9 +2792,9 @@ export class VersionedTemplateLibrary {
   }
 
   /** Current Published Heads with their exact content and release; callers receive copies. */
-  async listPublishedEntries(): Promise<PublishedVersionedTemplateEntry[]> {
+  async listPublishedEntries(checkPreviews = true): Promise<PublishedVersionedTemplateEntry[]> {
     const heads = (await this.listSeries()).filter((series) => series.publishedHead);
-    const entries = await mapInOrder(heads, (series) => this.publishedEntry(series));
+    const entries = await mapInOrder(heads, (series) => this.publishedEntry(series, checkPreviews));
     const current = new Set(heads.map((series) => series.templateId));
     for (const templateId of this.publishedListing.keys()) {
       if (!current.has(templateId)) this.publishedListing.delete(templateId);
@@ -2813,10 +2813,10 @@ export class VersionedTemplateLibrary {
     return (await Promise.all(files.map(fileSignature))).join("|");
   }
 
-  private async publishedEntry(series: TemplateSeriesV1): Promise<PublishedListingMemo> {
+  private async publishedEntry(series: TemplateSeriesV1, checkPreviews: boolean): Promise<PublishedListingMemo> {
     const head = series.publishedHead!;
     const identity = canonicalJson([head.revisionId, head.contentDigest, head.releaseId, head.publishedAt]);
-    const cached = this.publishedListing.get(series.templateId);
+    const cached = checkPreviews ? this.publishedListing.get(series.templateId) : undefined;
     if (
       cached?.identity === identity &&
       cached.signature ===
@@ -2824,7 +2824,7 @@ export class VersionedTemplateLibrary {
     ) {
       return cached;
     }
-    this.publishedListing.delete(series.templateId);
+    if (checkPreviews) this.publishedListing.delete(series.templateId);
     // Take the signature before reading so a concurrent rewrite invalidates this entry next time.
     const contentFile = path.join(this.revisionDirectory(series.templateId, head.revisionId), "content.json");
     const before = await Promise.all([fileSignature(contentFile), fileSignature(this.releaseFile(series.templateId, head.releaseId))]);
@@ -2842,7 +2842,7 @@ export class VersionedTemplateLibrary {
     let previewAvailable = false;
     let previewFile: string | undefined;
     let previewSignature: string | undefined;
-    if (content.primaryPreview) {
+    if (checkPreviews && content.primaryPreview) {
       try {
         const asset = content.assets.find((item) => item.logicalPath === content.primaryPreview);
         if (asset) {
@@ -2900,7 +2900,7 @@ export class VersionedTemplateLibrary {
       release,
     };
     // A failed preview check is not cached, so transient read errors cannot stick.
-    if (previewAvailable || !content.primaryPreview) this.publishedListing.set(series.templateId, entry);
+    if (checkPreviews && (previewAvailable || !content.primaryPreview)) this.publishedListing.set(series.templateId, entry);
     return entry;
   }
 

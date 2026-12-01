@@ -166,6 +166,7 @@ export interface ProviderAdapter {
   describe(
     context: ProviderContext,
     resolved: ResolvedProviderTemplate,
+    options?: { metadataOnly?: boolean },
   ): Promise<ProviderDescription>;
   loadPreview(
     context: ProviderContext,
@@ -324,7 +325,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
 
   async search(context: ProviderContext, request: SearchRequest) {
     const intent = buildSearchIntent(request);
-    const scored = (await context.library.versionedLibrary.listPublishedEntries())
+    const scored = (await context.library.versionedLibrary.listPublishedEntries(!request.metadataOnly))
       .filter(({ candidate }) => matchesLocalFilters(candidate, request))
       .map(({ candidate: item, content, release }) => ({
         item,
@@ -637,7 +638,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
     };
   }
 
-  async describe(context: ProviderContext, resolved: ResolvedProviderTemplate) {
+  async describe(context: ProviderContext, resolved: ResolvedProviderTemplate, options: { metadataOnly?: boolean } = {}) {
     if (resolved.value.kind !== "figureya") throw new Error("invalid FigureYa resolution");
     const { module } = resolved.value;
     const validationState = legacyValidationState("not_run");
@@ -654,7 +655,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
         codeFiles: module.codeFiles,
         packages: module.packages,
         materializable: module.archiveAvailable,
-        previewAvailable: await context.catalog.previewAvailable(module),
+        ...(!options.metadataOnly && { previewAvailable: await context.catalog.previewAvailable(module) }),
         reviewStatus: "not_reviewed",
         codeStatus: module.codeFiles.length ? "provided" : "none",
         executionStatus: "not_run",
