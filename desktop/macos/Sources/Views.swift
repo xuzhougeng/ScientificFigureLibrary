@@ -331,6 +331,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     @State private var displayed = false
     @State private var destination = ""
     @State private var allowNetwork = true
+    private var localOnly: Bool { candidate["exactSelector"]["kind"].string == "local-published.v1" }
     private let showTechnical = true
     @State private var loadingExact = false
     var chips: [String] {
@@ -351,7 +352,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 Button { model.perform { try await model.copyOrCache([candidate], resultSetId: model.result["resultSetId"].string) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
                 Button {
                     guard let preview = preview, let bytes = bytes, displayed else { return }
-                    model.perform { try await model.materialize(candidate, preview: preview, image: bytes, destination: destination, network: allowNetwork) }
+                    model.perform { try await model.materialize(candidate, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
                 } label: { Image(systemName: "folder") }.help("保存到项目").accessibilityLabel("保存到项目").disabled(model.busy || !displayed || destination.isEmpty)
                 Button {
                     guard let image = exactImage, displayed else { return }
@@ -363,7 +364,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
             }
             CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
             HStack { TextField("保存到项目的目标父目录", text: $destination).textFieldStyle(.roundedBorder); Button("选择目录") { if let path = model.chooseDirectory() { destination = path } } }
-            Toggle("从 GitHub 下载该模板的固定版本（不会下载整个图库）", isOn: $allowNetwork).font(.callout)
+            if !localOnly { Toggle("如本机缺少参考包，允许下载这个固定版本", isOn: $allowNetwork).font(.callout) }
             HStack(alignment: .top, spacing: 18) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {

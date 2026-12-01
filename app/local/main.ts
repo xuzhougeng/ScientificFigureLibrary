@@ -463,6 +463,9 @@ async function exactPreview(resultSetId: string, candidate: Candidate, view: Det
     const confirmed = requireResult(await api("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" }));
     pendingMaterialize = { candidate, receipt: String(details(confirmed).previewReceipt), resultSetId };
     view.dialog.close();
+    const localOnly = candidate.exactSelector.kind === "local-published.v1";
+    input("allow-network").disabled = localOnly;
+    input("allow-network").closest("label")!.hidden = localOnly;
     openLockedModal(dialog("materialize-dialog"));
   }, view.confirmButton);
 }
@@ -1102,7 +1105,7 @@ for (const target of ["library-directory", "workspace-directory", "materialize-d
 form("materialize-form").addEventListener("submit", (event) => { event.preventDefault(); void run(async () => {
   if (!pendingMaterialize) return;
   const { candidate, receipt } = pendingMaterialize;
-  const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: input("allow-network").checked });
+  const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: candidate.exactSelector.kind !== "local-published.v1" && input("allow-network").checked });
   const plan = record(details(planned).plan);
   pendingMaterialize = undefined;
   dialog("materialize-dialog").close();
