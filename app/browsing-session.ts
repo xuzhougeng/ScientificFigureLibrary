@@ -16,6 +16,12 @@ export class BrowsingSession {
   get previousPage() { return this.#current && this.#pages.get(this.#current.pagination.pageIndex - 1); }
   get selection(): ReadonlyMap<string, Candidate> { return this.#selection; }
 
+  /** Private thumbnail hydration may replace the page object without navigating. */
+  isShowing(page: SearchResult) {
+    return this.#current?.resultSetId === page.resultSetId &&
+      this.#current.pagination.pageIndex === page.pagination.pageIndex;
+  }
+
   show(page: SearchResult) {
     if (this.#current?.resultSetId !== page.resultSetId) {
       this.#pages.clear();

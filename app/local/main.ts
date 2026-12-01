@@ -264,7 +264,7 @@ function display(parsed: SearchResult) {
     onDetail: (candidate, _elements, opener) => {
       const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save",
         onOpenLink: async (url) => safeLink(url),
-        onRequestExactPreview: (view) => void run(() => exactPreview(candidate, view, refreshDetailState), view.confirmButton),
+        onRequestExactPreview: (view) => void run(() => exactPreview(parsed.resultSetId, candidate, view, refreshDetailState), view.confirmButton),
         onRequestAgentReview: () => {},
       });
       view.dialog.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
@@ -398,9 +398,7 @@ async function search() {
     displayResult(await api("gallery", { ...galleryArgs(), query, ...(input("search-data").value.trim() ? { dataProfile: input("search-data").value.trim() } : {}) }));
   } finally { if (!browsing.current) setGallerySyncing(false); }
 }
-async function exactPreview(candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
-  if (!browsing.current) return;
-  const resultSetId = browsing.current.resultSetId;
+async function exactPreview(resultSetId: string, candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
   view.confirmButton.disabled = true;
   view.confirmButton.onclick = null;
   const preview = requireResult(await api("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector }));
@@ -909,7 +907,9 @@ el("discover-page").addEventListener("click", (event) => {
     void run(async () => {
       const result = browsing.current;
       if (!result?.pagination.nextCursor) return;
-      displayResult(await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor }));
+      const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor });
+      if (!browsing.isShowing(result)) return;
+      displayResult(response);
       el("results-heading").scrollIntoView({ block: "start" });
     }, target);
   }

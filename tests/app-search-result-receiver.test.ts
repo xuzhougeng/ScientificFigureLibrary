@@ -152,8 +152,9 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
             window.__testBridge.calls.push(request.name);
             if(request.name==='figure_library_source_status')return Promise.resolve({structuredContent:{setup:{required:false}}});
             if(request.name==='figure_library_search_page')return Promise.resolve(window.__testBridge.next);
-            throw Error('Unexpected tool call');
+            return window.__testBridge.answer(request.name);
           }
+          updateModelContext(input){window.__testBridge.handoffs.push(input.content[0].text);return Promise.resolve();}
         }
         export const applyDocumentTheme=()=>{},applyHostFonts=()=>{},applyHostStyleVariables=()=>{};
       ` }));
@@ -162,7 +163,25 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
   const html = await fs.readFile(new URL("../app/mcp-app.html", import.meta.url), "utf8");
   const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://sfl-test.invalid/" });
   const window = dom.window;
-  const bridge = { app: undefined as { ontoolresult: (result: unknown) => void } | undefined, next: second, calls: [] as string[] };
+  function pending<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const confirmation = pending<unknown>();
+  const bridge = {
+    app: undefined as { ontoolresult: (result: unknown) => void } | undefined,
+    next: second as typeof second | Promise<typeof second>, calls: [] as string[], handoffs: [] as string[],
+    answer(name: string) {
+      if (name === "figure_library_preview_exact") return Promise.resolve({
+        structuredContent: { correlationId: "c", previewSha256: "f".repeat(64), bytes: 1 },
+        _meta: { exactPreview: { previewDataUrl: PIXEL, previewChallenge: "challenge" } },
+      });
+      if (name === "figure_library_confirm_selection") return confirmation.promise;
+      if (name === "figure_library_record_ui_event") return Promise.resolve({});
+      throw new Error("Unexpected tool: " + name);
+    },
+  };
   Object.assign(window, { TextEncoder, TextDecoder, __testBridge: bridge,
     openai: { toolOutput: first.structuredContent, toolResponseMetadata: { mcp_tool_result: first } } });
   window.scrollTo = () => {};
@@ -193,6 +212,25 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
     bridge.app!.ontoolresult(payload(1, true, "test-new-search"));
     assert.match(window.document.getElementById("plot-set-count")!.textContent!, /0/);
     assert.deepEqual(bridge.calls, ["figure_library_source_status", "figure_library_search_page"]);
+
+    // Both requests started on A. A host notification replaces the displayed
+    // search while the receipt and page response are still pending.
+    const laterPage = pending<typeof second>();
+    bridge.next = laterPage.promise;
+    click("#next-page");
+    click(".candidate-action"); click(".exact-preview-action"); await settle();
+    window.document.querySelector(".detail-preview img")!.dispatchEvent(new window.Event("load"));
+    click(".confirm-action");
+    assert.ok(bridge.calls.includes("figure_library_confirm_selection"));
+    bridge.app!.ontoolresult(payload(1, true, "test-latest-search"));
+    confirmation.resolve({ structuredContent: { previewReceipt: "receipt", confirmationMode: "user" } });
+    await settle();
+    const handoff = JSON.parse(bridge.handoffs[0]!.split("```json\n")[1]!.split("\n```")[0]!);
+    assert.equal(handoff.resultSetId, "test-new-search", "a receipt must travel with the original result set");
+    laterPage.resolve(payload(2, true, "test-new-search"));
+    await settle();
+    assert.match(window.document.getElementById("page-status")!.textContent!, /第 1 \/ 2 页/);
+    assert.match(window.document.querySelector(".card")!.getAttribute("data-candidate-id")!, /test-latest-search/);
   } finally { window.close(); }
 
   const late = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://sfl-test.invalid/" });

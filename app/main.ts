@@ -108,6 +108,7 @@ setButtonContent(reexpand, "expand", "重新展开", {
 });
 
 const browsing = new BrowsingSession();
+type ScopedSelection = { resultSetId: string; candidate: Candidate };
 let activeDetail: DetailViewElements | undefined;
 
 const DEFAULT_TITLE = "选择科学绘图模板";
@@ -213,7 +214,7 @@ async function recordUiEvent(
     | "exact_preview.image_loaded"
     | "exact_preview.image_error"
     | "model_context.updated",
-  candidate: Candidate,
+  { resultSetId, candidate }: ScopedSelection,
   extra: {
     correlationId?: string;
     durationMs?: number;
@@ -221,13 +222,13 @@ async function recordUiEvent(
     previewBytes?: number;
   } = {},
 ) {
-  if (!browsing.current || !serverToolsAvailable()) return;
+  if (!serverToolsAvailable()) return;
   try {
     await app.callServerTool({
       name: "figure_library_record_ui_event",
       arguments: {
         event,
-        resultSetId: browsing.current.resultSetId,
+        resultSetId,
         candidateId: candidate.candidateId,
         ...extra,
       },
@@ -268,6 +269,7 @@ function render(result: SearchResult) {
       });
     },
     onDetail: (candidate, _elements, opener) => {
+      const selection = { resultSetId: result.resultSetId, candidate };
       activeDetail = openCandidateDetail({
         document,
         candidate,
@@ -281,8 +283,8 @@ function render(result: SearchResult) {
         onClosed: () => {
           activeDetail = undefined;
         },
-        onRequestExactPreview: (detail) => void loadExactPreview(candidate, detail),
-        onRequestAgentReview: (detail) => void handoffForHeadlessReview(candidate, detail),
+        onRequestExactPreview: (detail) => void loadExactPreview(selection, detail),
+        onRequestAgentReview: (detail) => void handoffForHeadlessReview(selection, detail),
       });
     },
   });
@@ -325,16 +327,15 @@ async function submitPlotSet() {
 }
 
 async function handoffForHeadlessReview(
-  candidate: Candidate,
+  { resultSetId, candidate }: ScopedSelection,
   elements: DetailViewElements,
 ) {
-  if (!browsing.current || serverToolsAvailable() || !updateModelContextAvailable()) {
+  if (serverToolsAvailable() || !updateModelContextAvailable()) {
     elements.confirmButton.disabled = true;
     elements.status.textContent =
       "当前 Host 无法通过 updateModelContext 交接选择；未启动 Agent 审核。";
     return;
   }
-  const resultSetId = browsing.current.resultSetId;
   elements.confirmButton.disabled = true;
   setButtonContent(elements.confirmButton, "loader", "正在交给 Agent…", { spinning: true });
   elements.status.textContent =
@@ -360,13 +361,14 @@ async function handoffForHeadlessReview(
 }
 
 async function publishSelection(
-  candidate: Candidate,
+  selection: ScopedSelection,
   previewReceipt: string,
   confirmationMode: string,
   previewSha256: string,
 ) {
+  const { resultSetId, candidate } = selection;
   const markdown = buildPlotTaskHandoff({
-    resultSetId: browsing.current?.resultSetId ?? "unknown",
+    resultSetId,
     candidates: [candidate],
     preview: {
       previewReceipt,
@@ -376,7 +378,7 @@ async function publishSelection(
   });
   if (app.getHostCapabilities()?.updateModelContext?.text) {
     await app.updateModelContext({ content: [{ type: "text", text: markdown }] });
-    await recordUiEvent("model_context.updated", candidate, {
+    await recordUiEvent("model_context.updated", selection, {
       payloadBytes: new TextEncoder().encode(markdown).byteLength,
     });
     status.textContent = `已确认 ${candidate.templateId}，并把一次性选择凭证交给 Agent。`;
@@ -388,7 +390,7 @@ async function publishSelection(
 }
 
 async function confirmCandidate(
-  candidate: Candidate,
+  selection: ScopedSelection,
   elements: DetailViewElements,
   previewChallenge: string,
   previewSha256: string,
@@ -422,7 +424,7 @@ async function confirmCandidate(
   elements.confirmButton.setAttribute("aria-pressed", "true");
   try {
     const handedOff = await publishSelection(
-      candidate,
+      selection,
       previewReceipt,
       confirmationMode,
       previewSha256,
@@ -434,12 +436,13 @@ async function confirmCandidate(
     console.error(error);
     elements.status.textContent =
       "确认凭证已签发，但 Host 上下文更新失败。不要重复确认；请复制侧栏状态中的凭证交给 Agent。";
-    status.textContent = `已确认 ${candidate.templateId}，但 Host 上下文更新失败。一次性凭证：${previewReceipt}`;
+    status.textContent = `已确认 ${selection.candidate.templateId}，但 Host 上下文更新失败。一次性凭证：${previewReceipt}`;
   }
 }
 
-async function loadExactPreview(candidate: Candidate, elements: DetailViewElements) {
-  if (!browsing.current || !serverToolsAvailable()) {
+async function loadExactPreview(selection: ScopedSelection, elements: DetailViewElements) {
+  const { resultSetId, candidate } = selection;
+  if (!serverToolsAvailable()) {
     elements.status.textContent = "当前 Host 不支持 App→Server Tool，无法形成用户可见确认。";
     return;
   }
@@ -455,7 +458,7 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
     const result = await app.callServerTool({
       name: "figure_library_preview_exact",
       arguments: {
-        resultSetId: browsing.current.resultSetId,
+        resultSetId,
         providerId: candidate.providerId,
         exactSelector: candidate.exactSelector,
       },
@@ -479,7 +482,7 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
       dataUrl: exact.previewDataUrl,
       alt: `${candidate.title} 精确预览`,
       onLoaded: () => {
-        void recordUiEvent("exact_preview.image_loaded", candidate, {
+        void recordUiEvent("exact_preview.image_loaded", selection, {
           correlationId,
           durationMs: performance.now() - operationStartedAt,
           previewBytes,
@@ -487,12 +490,12 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
         setButtonContent(elements.exactPreviewButton, "check", "精确预览已加载");
         setButtonContent(elements.confirmButton, "send", "确认并交给 Agent");
         elements.confirmButton.onclick = () =>
-          void confirmCandidate(candidate, elements, exact.previewChallenge, previewSha256);
+          void confirmCandidate(selection, elements, exact.previewChallenge, previewSha256);
         elements.status.textContent = `精确预览已在侧栏加载。检查图像后再确认 ${candidate.templateId}。`;
         status.textContent = "精确预览已加载；等待用户在详情中确认。";
       },
       onError: () => {
-        void recordUiEvent("exact_preview.image_error", candidate, {
+        void recordUiEvent("exact_preview.image_error", selection, {
           correlationId,
           durationMs: performance.now() - operationStartedAt,
           previewBytes,
@@ -512,21 +515,24 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
 }
 
 async function loadNextPage() {
-  if (!browsing.current?.pagination.nextCursor || !serverToolsAvailable()) return;
+  const from = browsing.current;
+  if (!from?.pagination.nextCursor || !serverToolsAvailable()) return;
   next.disabled = true;
   status.textContent = "正在 App 内加载下一页候选缩略图…";
   try {
     const result = await app.callServerTool({
       name: "figure_library_search_page",
       arguments: {
-        resultSetId: browsing.current.resultSetId,
-        cursor: browsing.current.pagination.nextCursor,
+        resultSetId: from.resultSetId,
+        cursor: from.pagination.nextCursor,
       },
     });
+    if (!browsing.isShowing(from)) return;
     const parsed = parseSearchToolResult(result);
     if (!parsed) throw new Error("unrecognized search page");
     render(parsed);
   } catch (error) {
+    if (!browsing.isShowing(from)) return;
     console.error(error);
     next.disabled = false;
     status.textContent = "下一页加载失败或结果集已变化；请回到对话重新搜索。";
