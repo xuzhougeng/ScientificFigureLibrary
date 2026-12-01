@@ -14,8 +14,11 @@ export function mountProxySettings(document: Document, request: <T>(endpoint: st
   let saving = false, testing = false, generation = 0;
   const dirty = () => saved && (enabled.checked !== saved.useSystemProxy || enabled.checked && address.value.trim() !== saved.httpsProxy);
   function render() {
-    document.getElementById("proxy-address")!.hidden = !enabled.checked;
     const changed = Boolean(dirty());
+    // Undoing the edit by toggling back is also a discard. Once nothing is
+    // dirty, show the latest observed revision, not the draft's old base.
+    if (!changed && latest && saved?.revision !== latest.revision) { adopt(latest); return; }
+    document.getElementById("proxy-address")!.hidden = !enabled.checked;
     const conflict = changed && saved?.revision !== latest?.revision;
     enabled.disabled = address.disabled = !saved || saving;
     save.hidden = discard.hidden = !changed;
@@ -70,6 +73,7 @@ export function mountProxySettings(document: Document, request: <T>(endpoint: st
   };
   render();
   return async () => {
+    if (saving) return;
     const id = ++generation;
     const status = await request<NetworkAccessStatus>("network-access");
     if (id !== generation || saving) return;

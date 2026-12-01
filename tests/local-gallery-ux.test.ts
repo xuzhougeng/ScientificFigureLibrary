@@ -37,6 +37,11 @@ test("proxy drafts survive background refresh and cannot overwrite a newer saved
     assert.equal(field("https-proxy").value, network.httpsProxy);
     assert.equal(field("proxy-address").hidden, true);
     assert.equal(field("save-proxy").hidden, true);
+    field("use-system-proxy").click();
+    network = { ...network, revision: "v3", httpsProxy: "http://localhost:6789" };
+    await refresh();
+    field("use-system-proxy").click();
+    assert.equal(field("https-proxy").value, network.httpsProxy, "undoing the toggle adopts the newest state");
   } finally { dom.window.close(); }
 });
 
