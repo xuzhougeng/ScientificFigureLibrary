@@ -1,3 +1,4 @@
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import {
   type GhRunner, GhInvocationError, createGhCliRunner,
   ghJson, optionalGhJson, readAuthAccount,
@@ -11,7 +12,7 @@ import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
-import type { CurrentLibraryContext, ToolOutcomeEnvelope } from "./library-binding-tools.ts";
+import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import { readLibraryRootMarker } from "./library-runtime.ts";
 import {
   FIGUREYA_PROVIDER_ID,
@@ -148,43 +149,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"],
-  missingConfirmations?: string[],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
-}
-
-function response(value: ToolOutcomeEnvelope, details: Record<string, unknown> = {}, lines: string[] = []): CallToolResult {
-  return {
-    content: [{
-      type: "text",
-      text: [
-        `OUTCOME: ${value.outcome}`,
-        "TERMINAL: true",
-        "RETRY_SAME_CALL: false",
-        `CODE: ${value.code}`,
-        `NEXT_ACTION: ${value.nextAction}`,
-        value.summary,
-        ...lines,
-      ].join("\n"),
-    }],
-    structuredContent: { envelope: value, ...details },
-  };
 }
 
 function validatePortablePath(value: string) {

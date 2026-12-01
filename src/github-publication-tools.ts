@@ -1,3 +1,4 @@
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import {
   GITHUB_HOST, type GhFailureKind, type GhRunner, GhInvocationError, createGhCliRunner,
   ghJson, optionalGhJson, readAuthAccount,
@@ -13,7 +14,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { unzipSync, zipSync, type UnzipFileInfo, type Zippable } from "fflate";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
-import type { ToolOutcomeEnvelope } from "./library-binding-tools.ts";
 import { parsePublicProviderCatalog } from "./public-catalog-provider.ts";
 import { PERSONAL_MODULE_REPOSITORY } from "./module-catalog.ts";
 import { STRICT_SEMVER } from "./semver.ts";
@@ -1684,28 +1684,6 @@ async function createOrRecoverPullRequest(runner: GhRunner, plan: GitHubPublicat
     created.html_url !== `https://github.com/${plan.target.repository}/pull/${created.number}`
   ) throw new Error("GitHub did not return a pull request identity");
   return { number: created.number, url: created.html_url, commit: commitSha, replayed: false };
-}
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"] = "none",
-): ToolOutcomeEnvelope {
-  return { schema: "figure-library.tool-outcome.v1", outcome, terminal: true, retrySameCall: false, code, summary, nextAction };
-}
-
-function response(value: ToolOutcomeEnvelope, details: Record<string, unknown> = {}, lines: string[] = []): CallToolResult {
-  return {
-    content: [{
-      type: "text",
-      text: [
-        `OUTCOME: ${value.outcome}`, "TERMINAL: true", "RETRY_SAME_CALL: false",
-        `CODE: ${value.code}`, `NEXT_ACTION: ${value.nextAction}`, value.summary, ...lines,
-      ].join("\n"),
-    }],
-    structuredContent: { envelope: value, ...details },
-  };
 }
 
 function toolFailure(prefix: string, error: unknown): CallToolResult {

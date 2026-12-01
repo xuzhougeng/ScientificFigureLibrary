@@ -1,3 +1,4 @@
+import { outcome as outcomeEnvelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -31,82 +32,6 @@ const PLAN_LIMIT = 64;
 export interface CurrentLibraryContext {
   snapshot: LibraryRuntimeSnapshot;
   versionedLibrary: VersionedTemplateLibrary;
-}
-
-export type ToolOutcome =
-  | "ok"
-  | "needs_user_input"
-  | "needs_user_confirmation"
-  | "applied"
-  | "replayed"
-  | "blocked"
-  | "not_found"
-  | "conflict"
-  | "failed";
-
-export type ToolNextAction =
-  | "none"
-  | "ask_user"
-  | "review_plan"
-  | "apply_confirmed_plan"
-  | "create_new_plan"
-  | "inspect_review"
-  | "preview_selected_candidate"
-  | "stop_other_writers"
-  | "rebind_library"
-  | "rebind_workspace";
-
-export interface ToolOutcomeEnvelope {
-  schema: "figure-library.tool-outcome.v1";
-  outcome: ToolOutcome;
-  terminal: true;
-  retrySameCall: false;
-  code: string;
-  summary: string;
-  nextAction: ToolNextAction;
-  missingConfirmations?: string[];
-}
-
-function outcomeEnvelope(
-  outcome: ToolOutcome,
-  code: string,
-  summary: string,
-  nextAction: ToolNextAction,
-  missingConfirmations?: string[],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
-}
-
-function outcomeText(envelope: ToolOutcomeEnvelope, lines: string[] = []) {
-  return [
-    `OUTCOME: ${envelope.outcome}`,
-    "TERMINAL: true",
-    "RETRY_SAME_CALL: false",
-    `CODE: ${envelope.code}`,
-    `NEXT_ACTION: ${envelope.nextAction}`,
-    envelope.summary,
-    ...lines,
-  ].join("\n");
-}
-
-function response(
-  envelope: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [{ type: "text", text: outcomeText(envelope, lines) }],
-    structuredContent: { envelope, ...detail },
-  };
 }
 
 function failure(prefix: string, error: unknown): CallToolResult {

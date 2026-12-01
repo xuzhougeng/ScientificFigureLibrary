@@ -90,6 +90,7 @@ test("core lifecycle registration omits Capture/project pins and missing confirm
     assert.ok(Array.isArray(outcome.missingConfirmations));
     assert.ok(outcome.missingConfirmations.length > 0);
     assert.ok(outcome.missingConfirmations.includes("application"));
+    assert.ok(toolText(missing).includes(`SUMMARY: ${outcome.summary}\nMISSING_CONFIRMATIONS: ${outcome.missingConfirmations.join(", ")}\nNEXT_ACTION: ${outcome.nextAction}`));
     assert.match(toolText(missing), /^OUTCOME: needs_user_input\nTERMINAL: true\nRETRY_SAME_CALL: false/mu);
   } finally {
     await connection.client.close();

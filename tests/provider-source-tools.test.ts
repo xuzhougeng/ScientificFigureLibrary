@@ -232,6 +232,8 @@ test("provider source MCP tools expose offline list plus confirmed Add Apply and
       arguments: { action: "add" },
     });
     assert.equal(record(record(missingFields.structuredContent).envelope).outcome, "needs_user_input");
+    assert.ok(Array.isArray(record(record(missingFields.structuredContent).envelope).missingConfirmations));
+    assert.doesNotMatch(text(missingFields), /^MISSING_CONFIRMATIONS:/mu);
 
     const planned = await state.client.callTool({
       name: "figure_library_plan_provider_source_change",

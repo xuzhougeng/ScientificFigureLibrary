@@ -1,3 +1,4 @@
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import { sameNativeTarget } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
@@ -5,7 +6,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type {
   CurrentLibraryContext,
-  ToolOutcomeEnvelope,
 } from "./library-binding-tools.ts";
 import {
   PortableBundleManager,
@@ -18,47 +18,6 @@ const HASH = /^[a-f0-9]{64}$/u;
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PLAN_TTL_MS = 30 * 60 * 1_000;
 const PLAN_LIMIT = 64;
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function response(
-  value: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: [
-          `OUTCOME: ${value.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${value.code}`,
-          `NEXT_ACTION: ${value.nextAction}`,
-          value.summary,
-          ...lines,
-        ].join("\n"),
-      },
-    ],
-    structuredContent: { envelope: value, ...detail },
-  };
-}
 
 function failure(prefix: string, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);

@@ -1,3 +1,4 @@
+import { outcome as envelope, structuredConfirmationTerminal as reply } from "./tool-outcome.ts";
 import { sameNativeTarget, targetPathDigest } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -30,7 +31,7 @@ import {
   PUBLIC_TEMPLATE_LOCK_SCHEMA,
   assertPublicTemplateSelector,
 } from "./public-catalog-provider.ts";
-import type { CurrentLibraryContext, ToolOutcomeEnvelope } from "./library-binding-tools.ts";
+import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {
   PreviewConfirmationStore,
   PreviewProtocolError,
@@ -145,47 +146,6 @@ function digest(value: unknown) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function reply(
-  value: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: [
-          `OUTCOME: ${value.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${value.code}`,
-          `NEXT_ACTION: ${value.nextAction}`,
-          value.summary,
-          ...lines,
-        ].join("\n"),
-      },
-    ],
-    structuredContent: { envelope: value, ...detail },
-  };
 }
 
 function failure(error: unknown): CallToolResult {

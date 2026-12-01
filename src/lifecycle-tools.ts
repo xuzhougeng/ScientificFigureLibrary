@@ -1,3 +1,4 @@
+import { outcome as envelope, outcomeText, lifecycleTerminal as terminalResult, type ToolNextAction as NextAction } from "./tool-outcome.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -32,89 +33,12 @@ const PLAN_CACHE_LIMIT = 64;
 const MAX_ASSET_BYTES = 128 * 1024 * 1024;
 const MAX_REVISION_BYTES = 512 * 1024 * 1024;
 
-type ToolOutcome =
-  | "ok"
-  | "needs_user_input"
-  | "needs_user_confirmation"
-  | "applied"
-  | "replayed"
-  | "blocked"
-  | "not_found"
-  | "conflict"
-  | "failed";
-
-type NextAction =
-  | "none"
-  | "ask_user"
-  | "review_plan"
-  | "apply_confirmed_plan"
-  | "create_new_plan"
-  | "inspect_review"
-  | "stop_other_writers"
-  | "rebind_library";
-
-interface ToolEnvelope {
-  schema: "figure-library.tool-outcome.v1";
-  outcome: ToolOutcome;
-  terminal: true;
-  retrySameCall: false;
-  code: string;
-  summary: string;
-  nextAction: NextAction;
-  missingConfirmations?: string[];
-}
-
 function jsonValue(value: unknown): JsonValue {
   return canonicalJsonClone(value) as JsonValue;
 }
 
 function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function textEnvelope(envelope: ToolEnvelope, details: string[] = []) {
-  return [
-    `OUTCOME: ${envelope.outcome}`,
-    "TERMINAL: true",
-    "RETRY_SAME_CALL: false",
-    `CODE: ${envelope.code}`,
-    `SUMMARY: ${envelope.summary}`,
-    ...(envelope.missingConfirmations?.length
-      ? [`MISSING_CONFIRMATIONS: ${envelope.missingConfirmations.join(", ")}`]
-      : []),
-    `NEXT_ACTION: ${envelope.nextAction}`,
-    ...details,
-  ].join("\n");
-}
-
-function terminalResult(
-  envelope: ToolEnvelope,
-  structured: Record<string, unknown> = {},
-  details: string[] = [],
-): CallToolResult {
-  return {
-    content: [{ type: "text", text: textEnvelope(envelope, details) }],
-    structuredContent: { envelope, ...structured },
-  };
-}
-
-function envelope(
-  outcome: ToolOutcome,
-  code: string,
-  summary: string,
-  nextAction: NextAction,
-  missingConfirmations?: string[],
-): ToolEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
 }
 
 function blockedResult(code: string, prefix: string, error: unknown, nextAction: NextAction) {
@@ -1037,7 +961,7 @@ export function defineLifecycleOperations(options: {
       content: [
         {
           type: "text",
-          text: textEnvelope(responseEnvelope, [
+          text: outcomeText(responseEnvelope, [
             `SELECTOR_SCOPE: ${loaded.selectorScope}`,
             `TEMPLATE_ID: ${selector.templateId}`,
             `REVISION_ID: ${selector.revisionId}`,
@@ -1047,7 +971,7 @@ export function defineLifecycleOperations(options: {
             `MIME_TYPE: ${loaded.mimeType}`,
             `BYTES: ${loaded.bytes.byteLength}`,
             `SHA256: ${digest}`,
-          ]),
+          ], "lifecycle"),
         },
         {
           type: "image",

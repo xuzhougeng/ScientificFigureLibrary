@@ -81,7 +81,7 @@ import type {
 } from "./types.ts";
 import { legacyValidationStateFromExecutionStatus, VersionedTemplateLibrary } from "./versioned-library.ts";
 import { VERSION } from "./version.ts";
-import { outcome, terminal } from "./tool-outcome.ts";
+import { outcome, outcomeText, terminal } from "./tool-outcome.ts";
 import { defineGuidanceOperations } from "./guidance.ts";
 import type { LocalOperations } from "./local/contracts.ts";
 import { createReferenceCache } from "./local/reference-cache.ts";
@@ -1286,18 +1286,12 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           content: [
             {
               type: "text",
-              text: [
-                `OUTCOME: ${responseEnvelope.outcome}`,
-                "TERMINAL: true",
-                "RETRY_SAME_CALL: false",
-                `CODE: ${responseEnvelope.code}`,
-                "NEXT_ACTION: none",
-                responseEnvelope.summary,
+              text: outcomeText(responseEnvelope, [
                 `PROVIDER_ID: ${providerId}`,
                 `EXACT_SELECTOR: ${JSON.stringify(exactSelector)}`,
                 `SHA256: ${sha256}`,
                 `PATH: ${outputPath ?? "not copied"}`,
-              ].join("\n"),
+              ]),
             },
             {
               type: "image",
@@ -1397,19 +1391,13 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       );
       const text = {
         type: "text" as const,
-        text: [
-          `OUTCOME: ${responseEnvelope.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${responseEnvelope.code}`,
-          `NEXT_ACTION: ${responseEnvelope.nextAction}`,
-          responseEnvelope.summary,
+        text: outcomeText(responseEnvelope, [
           `RESULT_SET_ID: ${options.resultSetId}`,
           `PROVIDER_ID: ${options.providerId}`,
           `EXACT_SELECTOR: ${JSON.stringify(options.exactSelector)}`,
           `SHA256: ${preview.sha256}`,
           ...(options.invocationSource === "headless" ? [`PREVIEW_CHALLENGE: ${previewChallenge}`] : []),
-        ].join("\n"),
+        ]),
       };
       const structuredContent = {
         envelope: responseEnvelope,
@@ -1945,20 +1933,14 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           content: [
             {
               type: "text",
-              text: [
-                `OUTCOME: ${responseEnvelope.outcome}`,
-                "TERMINAL: true",
-                "RETRY_SAME_CALL: false",
-                `CODE: ${responseEnvelope.code}`,
-                `NEXT_ACTION: ${responseEnvelope.nextAction}`,
-                responseEnvelope.summary,
+              text: outcomeText(responseEnvelope, [
                 `BUNDLE_ID: ${result.bundleId}`,
                 `FILE_NAME: ${result.fileName}`,
                 `BYTE_LENGTH: ${result.byteLength}`,
                 `SHA256: ${result.sha256}`,
                 `RESOURCE_URI: ${result.resourceUri}`,
                 ...(result.localPath ? [`LOCAL_PATH: ${result.localPath}`] : []),
-              ].join("\n"),
+              ]),
             },
             {
               type: "resource_link",

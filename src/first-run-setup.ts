@@ -1,4 +1,4 @@
-import type { ToolNextAction } from "./library-binding-tools.ts";
+import type { ToolNextAction } from "./tool-outcome.ts";
 import type { LibraryRuntimeSnapshot } from "./library-runtime.ts";
 import type { WorkspaceRuntimeSnapshot } from "./workspace-runtime.ts";
 

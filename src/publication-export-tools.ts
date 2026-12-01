@@ -1,3 +1,4 @@
+import { outcome as envelope, structuredConfirmationTerminal as reply } from "./tool-outcome.ts";
 import { targetPathDigest } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -8,7 +9,7 @@ import { PNG } from "pngjs";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { withCrossRuntimeWriteLock } from "./cross-runtime-lock.ts";
-import type { CurrentLibraryContext, ToolOutcomeEnvelope } from "./library-binding-tools.ts";
+import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import { assertLibraryOperationContext, readLibraryRootMarker, type LibraryOperationContext } from "./library-runtime.ts";
 import {
   LOCAL_LIBRARY_PROVIDER_ID,
@@ -157,45 +158,6 @@ function digest(value: unknown) {
 
 function sha256(bytes: Uint8Array | string) {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-function envelope(
-  result: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"] = "none",
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome: result,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function reply(
-  value: ToolOutcomeEnvelope,
-  details: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [{
-      type: "text",
-      text: [
-        `OUTCOME: ${value.outcome}`,
-        "TERMINAL: true",
-        "RETRY_SAME_CALL: false",
-        `CODE: ${value.code}`,
-        `NEXT_ACTION: ${value.nextAction}`,
-        value.summary,
-        ...lines,
-      ].join("\n"),
-    }],
-    structuredContent: { envelope: value, ...details },
-  };
 }
 
 function failure(error: unknown): CallToolResult {
