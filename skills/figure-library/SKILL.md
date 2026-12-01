@@ -3,7 +3,7 @@ name: figure-library
 description: Search, browse, select, import, review, publish, and materialize reusable scientific-figure assets through Scientific Figure Library. Use for finding plotting references or managing the shared figure library; the host executes project tasks.
 ---
 
-# Scientific Figure Library 0.10.0
+# Scientific Figure Library 0.11.0
 
 Use the connected SFL tools and one user-selected global Library. The MCP App
 is optional: ordinary MCP tools can supply guidance, candidate thumbnails,
@@ -11,9 +11,10 @@ pagination, exact previews, and materialization without loading App HTML.
 
 **Shell only, metadata needed:** use the lowercase `sfl` executable supplied
 by the `scientific-figure-library` package. The long command name remains
-compatible; do not install a separate `sfl` npm package. Check the installed binary's
-`sfl --help` before using its CLI subcommands (the
-original 0.10.0 release lacks them). Run
+compatible; do not install a separate `sfl` npm package. The first release
+with these commands is [v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0).
+If they are missing, install the npm tarball from that GitHub Release rather
+than assuming the npm registry's latest version includes them. Check `sfl --help`. Run
 `sfl search "QUERY" --limit 3 --json` to find metadata.
 Parse the successful JSON from stdout: a search has `candidates` (possibly
 empty); describe returns `item`. Exit 2 means bad arguments, UTF-8/JSON or

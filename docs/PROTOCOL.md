@@ -1,7 +1,8 @@
 # Scientific Figure Library protocol
 
-## One-shot shell adapter (development builds)
+## One-shot shell adapter (introduced in v0.11.0)
 
+The shell CLI first ships in [v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0), not in v0.10.0 or earlier releases.
 The preferred executable is `sfl` (lowercase) from the
 `scientific-figure-library` package; the long executable name
 `scientific-figure-library` is retained for compatibility. With no arguments
@@ -1303,10 +1304,10 @@ and the Wisp update feed, then uploads them to the GitHub Release. See
 
 The four host archives are:
 
-- `scientific-figure-library-wisp-0.10.0.zip` — install from Wisp **Settings → Plugins**
-- `scientific-figure-library-codex-0.10.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
-- `scientific-figure-library-claude-0.10.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
-- `scientific-figure-library-cursor-0.10.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-wisp-0.11.0.zip` — install from Wisp **Settings → Plugins**
+- `scientific-figure-library-codex-0.11.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
+- `scientific-figure-library-claude-0.11.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-cursor-0.11.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
 
 Each package uses its Host's plugin-root contract. Codex resolves `cwd: "."`
 from the installed plugin root, Claude expands `${CLAUDE_PLUGIN_ROOT}`, Cursor
@@ -1326,14 +1327,16 @@ pre-release field acceptance from an arbitrary project directory.
 The MCP App may request `fullscreen` or `pip` if the Host lists those modes in
 `availableDisplayModes`. Codex has no docked-sidebar display mode.
 
-Build a standalone npm package:
+For installation from the GitHub Release tarball, follow the
+[shell quickstart](QUICKSTART.md#shell-only-agent). To build the same package
+from a checkout instead:
 
 ```bash
 npm run package:npm
-npm install --global ./release/scientific-figure-library-0.10.0.tgz
+npm install --global ./release/scientific-figure-library-0.11.0.tgz
 ```
 
-For a new MCP configuration with this build, use `sfl` as the command (no
+For a new MCP configuration with v0.11.0 or later, use `sfl` as the command (no
 arguments). An existing configuration using `scientific-figure-library`
 continues to work as is. The shorter command does not change the package,
 the registered server name, or the protocol.
@@ -1391,7 +1394,7 @@ npm run package:source-pack -- \
 
 The helper verifies selected ZIP identities and caps a transport pack at 200
 MiB. Extract the resulting
-`release/figure-library-source-pack-volcano-0.10.0.zip` before use.
+`release/figure-library-source-pack-volcano-0.11.0.zip` before use.
 
 ## Catalog development
 
@@ -1430,7 +1433,7 @@ and exact inventory before atomically replacing `assets/community`. The source
 checkout and target must be separate directory trees. Packaging has an
 additional final-release gate that requires the three reviewed 1.0.0 seed
 releases; the empty bootstrap snapshot is valid for development tests but
-cannot be packaged as the 0.10.0 release.
+cannot be packaged as the 0.11.0 release.
 
 ## Markdown descriptions and bundled Skills
 

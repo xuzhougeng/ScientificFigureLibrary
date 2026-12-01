@@ -1,6 +1,6 @@
 # 外部 Agent 接入方案
 
-本文描述当前源码中的接入方式，不代表所有目标宿主都已通过验收。下述 shell 子命令需使用含该功能的构建，原版 0.10.0 不含此入口。
+本文描述 SFL 的接入方式，不代表所有目标宿主都已通过验收。Shell CLI 从 [GitHub Release v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0) 开始提供；v0.10.0 及以前的发行版不含这些子命令。
 当前工具参数与确认契约见 [PROTOCOL](PROTOCOL.md)，安装见 [QUICKSTART](QUICKSTART.md)。
 
 ## 1. 目标与职责
@@ -56,8 +56,7 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 命令名首选小写 `sfl`。npm 包仍是 `scientific-figure-library`，已有的同名长命令继续兼容；两者启动同一个程序，无需添加第二条 MCP 服务。不要另装名为 `sfl` 的包。
 
 先看 `sfl --help` 是否列出需要的 `search`、`describe` 或 `session`。
-缺少时使用[本次源码构建或本地 tgz 安装](QUICKSTART.md#shell-only-agent)；
-不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
+缺少时按[安装说明](QUICKSTART.md#shell-only-agent)安装 GitHub Release 附带的 `scientific-figure-library-0.11.0.tgz`，不必等待或假设 npm registry 的 `latest` 已同步。不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
 
 - `search "火山图" --limit 3 --json` 适合宿主列出候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
 - `describe --ref-file "C:\SFL work\ref.json" --json` 在新的进程里按该引用读取同一精确版本。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
