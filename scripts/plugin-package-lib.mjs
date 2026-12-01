@@ -1,3 +1,4 @@
+import { assertExactToolInventory } from "./standard-tool-inventory.ts";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -9,7 +10,6 @@ import { promisify } from "node:util";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import {
   assertFinalCommunitySnapshot,
-  assertExactToolInventory,
   auditPackageContents,
   publishArtifactsToDirectory,
   publishReleaseArtifacts,

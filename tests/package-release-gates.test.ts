@@ -1,3 +1,4 @@
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -13,7 +14,6 @@ const releaseLibrary = await import("../scripts/package-release-lib.mjs");
 const releasePreflight = await import("../scripts/release-preflight.mjs");
 const {
   BOOTSTRAP_COMMUNITY_COMMIT,
-  STANDARD_TOOL_NAMES,
   assertExactInventory,
   assertFinalCommunitySnapshot,
   auditPackageContents,

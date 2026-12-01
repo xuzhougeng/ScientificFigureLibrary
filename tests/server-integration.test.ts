@@ -1,3 +1,4 @@
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -43,71 +44,6 @@ function toolText(value: unknown) {
     .filter(Boolean)
     .join("\n");
 }
-
-const STANDARD_TOOLS = [
-  "figure_library_apply_adopt_versioning",
-  "figure_library_apply_bind_global",
-  "figure_library_apply_bind_workspace",
-  "figure_library_apply_bundle_export",
-  "figure_library_apply_discard_working_revision",
-  "figure_library_apply_full_restore",
-  "figure_library_apply_materialize",
-  "figure_library_apply_open_figure_module_pr",
-  "figure_library_apply_provider_source_change",
-  "figure_library_apply_publication_export",
-  "figure_library_apply_publication_pr",
-  "figure_library_apply_publish",
-  "figure_library_apply_publish_working_revision",
-  "figure_library_apply_recover_write_lock",
-  "figure_library_apply_restore_release",
-  "figure_library_apply_review_gate_update",
-  "figure_library_apply_template_bundle_import",
-  "figure_library_apply_working_revision",
-  "figure_library_confirm_selection",
-  "figure_library_confirm_selection_headless",
-  "figure_library_create_plot_task_headless",
-  "figure_library_describe",
-  "figure_library_diff_revisions",
-  "figure_library_get_skill",
-  "figure_library_get_candidate_images",
-  "figure_library_export_diagnostics",
-  "figure_library_github_auth_instructions",
-  "figure_library_github_auth_status",
-  "figure_library_list_catalog",
-  "figure_library_list_provider_sources",
-  "figure_library_network_status",
-  "figure_library_network_test",
-  "figure_library_update_status",
-  "figure_library_open",
-  "figure_library_plan_adopt_versioning",
-  "figure_library_plan_bind_global",
-  "figure_library_plan_bind_workspace",
-  "figure_library_plan_bundle_export",
-  "figure_library_plan_discard_working_revision",
-  "figure_library_plan_full_restore",
-  "figure_library_plan_materialize",
-  "figure_library_plan_open_figure_module_pr",
-  "figure_library_plan_provider_source_change",
-  "figure_library_plan_publication_export",
-  "figure_library_plan_publication_pr",
-  "figure_library_plan_publish",
-  "figure_library_plan_publish_working_revision",
-  "figure_library_plan_recover_write_lock",
-  "figure_library_plan_restore_release",
-  "figure_library_plan_review_gate_update",
-  "figure_library_plan_template_bundle_import",
-  "figure_library_plan_working_revision",
-  "figure_library_preview",
-  "figure_library_preview_exact",
-  "figure_library_preview_exact_headless",
-  "figure_library_preview_working_revision",
-  "figure_library_record_ui_event",
-  "figure_library_review_open",
-  "figure_library_search",
-  "figure_library_search_page",
-  "figure_library_source_status",
-  "figure_library_template_history",
-] as const;
 
 function assertTerminalEnvelope(value: unknown, toolName: string) {
   const envelope = record(record(record(value).structuredContent).envelope);
@@ -268,7 +204,7 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
       const listed = await client.listTools();
       const names = listed.tools.map((tool) => tool.name).sort();
       const nameSet = new Set<string>(names);
-      assert.deepEqual(names, [...STANDARD_TOOLS].sort());
+      assert.deepEqual(names, STANDARD_TOOL_NAMES);
       assert.ok(listed.tools.every((tool) => !("icons" in tool)));
       assert.ok(names.includes("figure_library_search"));
       assert.ok(names.includes("figure_library_plan_materialize"));
@@ -1023,7 +959,7 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
       ]);
       assert.deepEqual(
         [...new Set([...alreadyAudited, ...Object.keys(auditArguments)])].sort(),
-        [...STANDARD_TOOLS].sort(),
+        STANDARD_TOOL_NAMES,
       );
       for (const [toolName, arguments_] of Object.entries(auditArguments)) {
         const previousFetch = globalThis.fetch;
