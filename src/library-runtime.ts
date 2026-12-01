@@ -1,6 +1,7 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
 import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -27,10 +28,6 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -311,7 +308,7 @@ export async function readLibraryRootMarker(root: string) {
   try {
     await assertRegularJsonFile(file, "ScientificFigureLibrary root marker");
     const value = validateRootMarker(await readJson(file));
-    return { value, digest: sha256(canonicalJson(value)), file };
+    return { value, digest: canonicalJsonSha256(value), file };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -323,7 +320,7 @@ function readLibraryRootMarkerSync(root: string) {
   try {
     assertRegularJsonFileSync(file, "ScientificFigureLibrary root marker");
     const value = validateRootMarker(readJsonSync(file));
-    return { value, digest: sha256(canonicalJson(value)), file };
+    return { value, digest: canonicalJsonSha256(value), file };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -395,7 +392,7 @@ async function readLocator(locatorPath: string, platform: NodeJS.Platform) {
   try {
     await assertRegularJsonFile(locatorPath, "ScientificFigureLibrary locator");
     const value = validateLocator(await readJson(locatorPath), platform);
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -503,7 +500,7 @@ function readLocatorSync(locatorPath: string, platform: NodeJS.Platform) {
   try {
     assertRegularJsonFileSync(locatorPath, "ScientificFigureLibrary locator");
     const value = validateLocator(readJsonSync(locatorPath), platform);
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -753,7 +750,7 @@ export interface ApplyGlobalLibraryBindingResult extends GlobalLibraryBindingRec
 }
 
 function inventoryDigest(entries: LibraryFileInventoryEntry[]) {
-  return sha256(canonicalJson(entries));
+  return canonicalJsonSha256(entries);
 }
 
 async function inventoryTree(options: {
@@ -1103,7 +1100,7 @@ export async function planGlobalLibraryBinding(options: {
   };
   return {
     ...withoutPlanDigest,
-    planDigest: sha256(canonicalJson(withoutPlanDigest)),
+    planDigest: canonicalJsonSha256(withoutPlanDigest),
   };
 }
 
@@ -1219,7 +1216,7 @@ function validateBindingPlan(plan: GlobalLibraryBindingPlanV1) {
     (plan.expectedTargetMarkerDigest !== null && !HASH.test(plan.expectedTargetMarkerDigest)) ||
     !HASH.test(plan.expectedTargetStateDigest) ||
     !HASH.test(planDigest) ||
-    sha256(canonicalJson(withoutDigest)) !== planDigest
+    canonicalJsonSha256(withoutDigest) !== planDigest
   ) {
     throw new Error("invalid global library binding plan");
   }

@@ -1,3 +1,4 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import {
   GITHUB_HOST, type GhFailureKind, type GhRunner, GhInvocationError, createGhCliRunner,
@@ -7,7 +8,6 @@ import {
 import { gitBlobSha1 } from "./git-blob.ts";
 import { userStatePaths } from "./user-state-paths.ts";
 import type { OperationRegistry } from "./service/operations.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -203,14 +203,6 @@ interface NormalizedSubmissionEvidence {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function digest(value: unknown) {
-  return sha256(canonicalJson(value));
 }
 
 function validatePortablePath(value: string) {
@@ -443,7 +435,7 @@ function recomputePublicationExportContentDigest(
     license: asset.license,
     source: asset.source,
   }));
-  return digest({
+  return canonicalJsonSha256({
     schema: "figure-library.public-template-content-digest.v1",
     providerId: CENTRAL_PUBLIC_PROVIDER_ID,
     templateId: submission.templateId,
@@ -796,7 +788,7 @@ function validateSubmissionFiles(files: Map<string, Uint8Array>): SubmissionInsp
     },
     preview,
     files,
-    directoryDigest: digest({ schema: "figure-library.publication-directory-identity.v1", files: inventoryIdentity }),
+    directoryDigest: canonicalJsonSha256({ schema: "figure-library.publication-directory-identity.v1", files: inventoryIdentity }),
   };
 }
 
@@ -1023,7 +1015,7 @@ function proposedFiles(files: Map<string, Uint8Array>, action: PublicationPrActi
 }
 
 function planWithDigest(plan: Omit<GitHubPublicationPrPlan, "planDigest">): GitHubPublicationPrPlan {
-  return { ...plan, planDigest: digest(plan) };
+  return { ...plan, planDigest: canonicalJsonSha256(plan) };
 }
 
 function archivePath(identity: PublicationIdentity) {
@@ -1427,7 +1419,7 @@ async function buildCatalogPlan(
     basePreviewManifest as unknown as Record<string, unknown>,
   );
   const head = await prepareHead(runner, account.login, CENTRAL_CATALOG_REPOSITORY);
-  const fileIdentity = digest(proposedFiles(files, "catalog"));
+  const fileIdentity = canonicalJsonSha256(proposedFiles(files, "catalog"));
   const branch = branchName("catalog", inspection.identity, fileIdentity);
   const rawUrl = `https://raw.githubusercontent.com/${CENTRAL_ARCHIVE_REPOSITORY}/${archive.commit}/${archive.path}`;
   const plan = planWithDigest({

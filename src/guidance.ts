@@ -1,5 +1,5 @@
+import { sha256 } from "./digests.ts";
 import { type OperationRegistry, resourceTemplate } from "./service/operations.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -22,7 +22,7 @@ export async function loadGuidance(root = GUIDANCE_ROOT) {
     documents.set(document, {
       document, uri: GUIDANCE_URI + document,
       mimeType: document.endsWith(".md") ? "text/markdown" : "text/plain",
-      sha256: createHash("sha256").update(text).digest("hex"), text,
+      sha256: sha256(text), text,
     });
   };
   const walk = async (relative: string) => {
@@ -40,7 +40,7 @@ export async function loadGuidance(root = GUIDANCE_ROOT) {
 export async function defineGuidanceOperations(operations: OperationRegistry, capabilities: Record<string, unknown>) {
   const documents = await loadGuidance();
   const inventory = [...documents.values()].map(({ text: _text, ...entry }) => entry);
-  const guidanceRevision = createHash("sha256").update(JSON.stringify(inventory)).digest("hex");
+  const guidanceRevision = sha256(JSON.stringify(inventory));
   for (const entry of documents.values()) {
     operations.defineResource(`SFL guidance: ${entry.document}`, entry.uri, {
       title: entry.document,

@@ -1,5 +1,5 @@
 import type { TemplateCandidate } from "./types.ts";
-import type { LoadedProviderPreview } from "./preview-service.ts";
+import type { LoadedProviderPreview } from "./provider-registry.ts";
 import type { LocalThumbnailStore } from "./local/thumbnails.ts";
 import { candidateImageUri, MAX_CANDIDATE_IMAGES, scopedCandidateId } from "./candidate-images.ts";
 import {

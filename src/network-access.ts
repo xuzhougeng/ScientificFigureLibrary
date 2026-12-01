@@ -1,9 +1,9 @@
+import { sha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
 import { execFile as execFileCallback } from "node:child_process";
 import fs from "node:fs/promises";
 import { userStatePaths } from "./user-state-paths.ts";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 
 const execFile = promisify(execFileCallback);
@@ -31,7 +31,7 @@ let loaded: NetworkAccessSettings = { schema: NETWORK_ACCESS_SCHEMA, useSystemPr
 let detectedCache = "";
 let testOverride = false;
 const defaults: NetworkAccessSettings = { schema: NETWORK_ACCESS_SCHEMA, useSystemProxy: false, httpsProxy: "" };
-const revisionOf = (value: NetworkAccessSettings) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const revisionOf = (value: NetworkAccessSettings) => sha256(JSON.stringify(value));
 
 export function networkAccessFile(root = userStatePaths().config()) {
   return path.join(root, "network-access.json");

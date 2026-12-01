@@ -1,8 +1,8 @@
+import { sha256 } from "./digests.ts";
 import { PreviewDownloadStore, type PreviewDownloadOptions } from "./preview-downloads.ts";
 import { isPlotFamilyGroup, PLOT_FAMILY_GROUPS, type PlotFamilyGroup } from "./plot-family-groups.ts";
 import { DOMAINS, isDomainId, type DomainId } from "./domains.ts";
 import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -375,7 +375,7 @@ export class CatalogIndex {
     }
     if (
       bytes.byteLength !== identity.bytes ||
-      createHash("sha256").update(bytes).digest("hex") !== identity.digest
+      sha256(bytes) !== identity.digest
     ) {
       throw new Error(`preview bytes disagree with the pinned SHA-256 identity for ${module.moduleId}`);
     }

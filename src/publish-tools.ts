@@ -1,5 +1,6 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { outcome, terminal } from "./tool-outcome.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -15,7 +16,6 @@ import { assertMcpImageBytes } from "./image-validation.ts";
 import { prepareTransportImage, singlePreviewBudget } from "./transport-image.ts";
 import { ensureLibraryRootMarker, readLibraryRootMarker, type LibraryOperationContext } from "./library-runtime.ts";
 
-const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const ID = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
 const TTL = 30 * 60 * 1_000;
@@ -63,7 +63,7 @@ interface Journal {
   initializedContext?: LibraryOperationContext;
 }
 
-function digest(plan: Prepared) { const { planDigest: _, ...body } = plan; return hash(canonicalJson(body)); }
+function digest(plan: Prepared) { const { planDigest: _, ...body } = plan; return canonicalJsonSha256(body); }
 function reviewCheck(review: ReviewSnapshotV1) {
   if (review.validationErrors.length) throw new Error(`validation errors: ${review.validationErrors.map(e => e.code).join(", ")}`);
   const gates = review.blockingGates.filter(g => g.status === "open");
@@ -220,7 +220,7 @@ export function definePublishOperations(options: {
       const library = await options.currentLibrary();
       if (!library.writesEnabled) throw new Error("library_not_bound");
       const directory = path.join(library.operationsDirectory, "unified-publications");
-      const file = path.join(directory, `${hash(input.operationId)}.json`);
+      const file = path.join(directory, `${sha256(input.operationId)}.json`);
       journal = await json(file);
       const existing = journal;
       prune();
@@ -235,7 +235,7 @@ export function definePublishOperations(options: {
       if (journal?.stage === "complete") {
         if (prepared.openModule) {
           if (!journal.openPlan || !options.publicService) throw new Error("completed public publication has no receipt context");
-          const completed = await options.publicService.completedResult(journal.openPlan.planDigest, `publish-${hash(input.operationId).slice(0, 40)}-public`);
+          const completed = await options.publicService.completedResult(journal.openPlan.planDigest, `publish-${sha256(input.operationId).slice(0, 40)}-public`);
           if (!completed || canonicalJson(completed.receipt) !== canonicalJson(journal.result?.publicPullRequest ?? null)) throw new Error("public publication receipt mismatch");
         }
         return terminal(outcome("replayed", "publish_replayed", "Existing publication returned; no duplicate writes.", "none"), { result: journal.result });
@@ -261,7 +261,7 @@ export function definePublishOperations(options: {
           initializedContext: { libraryId: initialized.value.libraryId, configRevision: library.configRevision } };
         await write(file, journal);
       }
-      const stepId = (stage: string) => `publish-${hash(input.operationId).slice(0, 40)}-${stage}`;
+      const stepId = (stage: string) => `publish-${sha256(input.operationId).slice(0, 40)}-${stage}`;
       if (journal.stage === "confirmed") {
         if (prepared.workingPlan) {
           if (prepared.workingPlan.action === "create_working") await library.applyCreateWorking(prepared.workingPlan, stepId("working"));

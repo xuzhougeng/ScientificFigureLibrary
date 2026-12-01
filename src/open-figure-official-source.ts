@@ -1,5 +1,6 @@
+import { canonicalJsonSha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
@@ -48,10 +49,6 @@ const HASH = /^[a-f0-9]{64}$/u;
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PLAN_TTL_MS = 30 * 60 * 1_000;
 const PLAN_LIMIT = 32;
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 function nowIso(now: () => number) {
   return new Date(now()).toISOString();
@@ -212,7 +209,7 @@ function defaultConfig(updatedAt: string): OfficialOpenFigureConfigV1 {
 }
 
 function planDigest(plan: Omit<OfficialOpenFigureChangePlanV1, "planDigest">) {
-  return sha256(canonicalJson(plan));
+  return canonicalJsonSha256(plan);
 }
 
 export class OfficialOpenFigureSourceManager implements OfficialOpenFigureRuntime {

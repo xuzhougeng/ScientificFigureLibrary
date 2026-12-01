@@ -1,6 +1,7 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { replaceFileAtomically } from "./atomic-file.ts";
 import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
@@ -62,7 +63,7 @@ function validateCompletePersonalCatalog(
     templateId: entry.templateId,
     releaseVersion: entry.releaseVersion,
     contentDigest: entry.contentDigest,
-    entrySha256: sha256(canonicalJson(entry)),
+    entrySha256: canonicalJsonSha256(entry),
     identity: `${entry.templateId}@${entry.releaseVersion}`,
     preview: { ...entry.preview },
   }));
@@ -70,10 +71,6 @@ function validateCompletePersonalCatalog(
     throw new Error("complete public Catalog differs from its verified preview inventory observation");
   }
   return entries;
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function nowIso() {
@@ -347,7 +344,7 @@ function emptyRegistry(): ProviderSourceRegistryV1 {
 }
 
 function registryDigest(value: ProviderSourceRegistryV1) {
-  return sha256(canonicalJson(value));
+  return canonicalJsonSha256(value);
 }
 
 function sortSources(sources: ProviderSourceRecordV1[]) {
@@ -547,7 +544,7 @@ function validateChangePlan(value: unknown): ProviderSourceChangePlanV1 {
   if (value.snapshot !== undefined) validateSnapshotRef(value.snapshot);
   validateTemplateDiff(value.templateDiff);
   const { planDigest, ...unsigned } = value;
-  if (sha256(canonicalJson(unsigned)) !== planDigest) {
+  if (canonicalJsonSha256(unsigned) !== planDigest) {
     throw new Error("provider source change plan digest is invalid");
   }
   return value as unknown as ProviderSourceChangePlanV1;
@@ -1232,7 +1229,7 @@ export class ProviderSourceManager {
     };
     const publicPlan = {
       ...withoutDigest,
-      planDigest: sha256(canonicalJson(withoutDigest)),
+      planDigest: canonicalJsonSha256(withoutDigest),
     };
     this.remember({
       publicPlan,

@@ -1,6 +1,7 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
 import { runtimePath, assertUniqueRuntimePaths, inspectRuntimeReads, assertRuntimeReads } from "./runtime-closure.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -615,10 +616,6 @@ export interface TemplateHistory {
   releases: TemplateReleaseV1[];
 }
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function jsonClone<T extends JsonValue>(value: T): T {
   return canonicalJsonClone(value);
 }
@@ -714,15 +711,15 @@ function withoutDigest<T extends object, K extends keyof T>(value: T, field: K):
 }
 
 function digestContent(content: Omit<TemplateContentV1, "contentDigest"> | TemplateContentV1) {
-  return sha256(canonicalJson(withoutDigest(content as TemplateContentV1, "contentDigest")));
+  return canonicalJsonSha256(withoutDigest(content as TemplateContentV1, "contentDigest"));
 }
 
 function digestReview(review: Omit<ReviewSnapshotV1, "reviewDigest"> | ReviewSnapshotV1) {
-  return sha256(canonicalJson(withoutDigest(review as ReviewSnapshotV1, "reviewDigest")));
+  return canonicalJsonSha256(withoutDigest(review as ReviewSnapshotV1, "reviewDigest"));
 }
 
 function digestRelease(release: Omit<TemplateReleaseV1, "releaseDigest"> | TemplateReleaseV1) {
-  return sha256(canonicalJson(withoutDigest(release as TemplateReleaseV1, "releaseDigest")));
+  return canonicalJsonSha256(withoutDigest(release as TemplateReleaseV1, "releaseDigest"));
 }
 
 function digestOperationIntent(
@@ -730,19 +727,15 @@ function digestOperationIntent(
     | Omit<LifecycleOperationIntentV1, "intentDigest">
     | LifecycleOperationIntentV1,
 ) {
-  return sha256(
-    canonicalJson(
-      withoutDigest(intent as LifecycleOperationIntentV1, "intentDigest"),
-    ),
-  );
+  return canonicalJsonSha256(withoutDigest(intent as LifecycleOperationIntentV1, "intentDigest"));
 }
 
 export function templateSeriesDigest(series: TemplateSeriesV1) {
-  return sha256(canonicalJson(series));
+  return canonicalJsonSha256(series);
 }
 
 function issueId(prefix: string, issue: { code: string; message: string; path?: string }) {
-  return `${prefix}-${sha256(canonicalJson(issue)).slice(0, 16)}`;
+  return `${prefix}-${canonicalJsonSha256(issue).slice(0, 16)}`;
 }
 
 function uniqueStrings(values: string[] | undefined, label: string) {
@@ -1753,7 +1746,7 @@ function planDigest(plan: Omit<LifecyclePlan, "planDigest"> | LifecyclePlan) {
       })),
     };
   }
-  return sha256(canonicalJson(value));
+  return canonicalJsonSha256(value);
 }
 
 function publicKindAllowsAction(kind: PublicLifecyclePlanKind, action: LifecyclePlanAction) {
@@ -3338,7 +3331,7 @@ export class VersionedTemplateLibrary {
       ...(options.planDigest ? { hostPlanDigest: options.planDigest } : {}),
       createdAt: nowIso(),
     };
-    return { ...withoutDigest, planDigest: sha256(canonicalJson(withoutDigest)) };
+    return { ...withoutDigest, planDigest: canonicalJsonSha256(withoutDigest) };
   }
 
   private validateMaterializationPlan(plan: RevisionMaterializationPlanV1) {
@@ -3354,7 +3347,7 @@ export class VersionedTemplateLibrary {
     assertHash(plan.releaseDigest, "releaseDigest");
     assertHash(digest, "materialization planDigest");
     if (
-      sha256(canonicalJson(withoutDigest)) !== digest ||
+      canonicalJsonSha256(withoutDigest) !== digest ||
       !path.isAbsolute(plan.destination) ||
       plan.targetName !== plan.templateId ||
       plan.expectedTargetAbsent !== true ||
@@ -3483,7 +3476,7 @@ export class VersionedTemplateLibrary {
         revisionId: plan.revisionId,
         contentDigest: plan.contentDigest,
         releaseId: plan.releaseId,
-        fileInventoryDigest: sha256(canonicalJson(plan.fileInventory)),
+        fileInventoryDigest: canonicalJsonSha256(plan.fileInventory),
         appliedAt: nowIso(),
       };
       if (!prior) await immutableWriteJson(receiptFile, receipt);
@@ -4071,15 +4064,15 @@ export class VersionedTemplateLibrary {
   private importReceiptForContent(content: TemplateContentV1, committedAt: string) {
     const binding = content.intakeBinding;
     if (!binding) return undefined;
-    const sourceManifestDigest = sha256(canonicalJson(binding.sourceManifest));
-    const receiptId = `import-receipt-${sha256(canonicalJson({
+    const sourceManifestDigest = canonicalJsonSha256(binding.sourceManifest);
+    const receiptId = `import-receipt-${canonicalJsonSha256({
       adapterId: binding.adapterId,
       importId: binding.importId,
       templateId: content.templateId,
       revisionId: content.revisionId,
       contentDigest: content.contentDigest,
       sourceManifestDigest,
-    })).slice(0, 24)}`;
+    }).slice(0, 24)}`;
     const receipt: ImportReceiptV1 = {
       schema: IMPORT_RECEIPT_SCHEMA,
       receiptId,
@@ -4120,7 +4113,7 @@ export class VersionedTemplateLibrary {
 
   private async writeImportReceipt(receipt: ImportReceiptV1, sourceManifest: JsonValue) {
     const directory = this.importReceiptDirectory(receipt);
-    if (sha256(canonicalJson(sourceManifest)) !== receipt.sourceManifestDigest) {
+    if (canonicalJsonSha256(sourceManifest) !== receipt.sourceManifestDigest) {
       throw new Error("import source manifest digest mismatch");
     }
     await immutableWriteJson(path.join(directory, "source-manifest.json"), sourceManifest);
@@ -4196,7 +4189,7 @@ export class VersionedTemplateLibrary {
         path.basename(root.importRoot) !== receipt.importId ||
         path.basename(path.dirname(root.importRoot)) !== receipt.adapterId ||
         (!root.legacy && path.basename(root.directory) !== receipt.receiptId) ||
-        sha256(canonicalJson(sourceManifest)) !== receipt.sourceManifestDigest
+        canonicalJsonSha256(sourceManifest) !== receipt.sourceManifestDigest
       ) {
         throw new Error(`import receipt path or source manifest mismatch: ${receipt.receiptId}`);
       }

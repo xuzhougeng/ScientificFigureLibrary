@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { canonicalJsonSha256, sha256 as sha256Hex } from "./digests.ts";
 import { CustomTagStore, customTagKey } from "./local/custom-tags.ts";
 import { FavoriteStore } from "./local/favorites.ts";
 import { createGalleryCache } from "./local/gallery-cache.ts";
@@ -29,7 +29,6 @@ import { createRuntimeProviderController } from "./provider-runtime.ts";
 import {
   PublicCatalogProviderAdapter,
 } from "./public-catalog-provider.ts";
-import { canonicalJson } from "./canonical-json.ts";
 import {
   DiagnosticsManager,
   UI_DIAGNOSTIC_EVENTS,
@@ -39,11 +38,7 @@ import {
   PreviewConfirmationStore,
   PreviewProtocolError,
 } from "./preview-confirmation.ts";
-import {
-  libraryBindingDigest,
-  loadProviderPreview,
-  sha256,
-} from "./preview-service.ts";
+import { loadProviderPreview } from "./preview-service.ts";
 import {
   SEARCH_MAX_PAGE_DATA_URL_BYTES,
   SEARCH_MAX_DATA_URL_BYTES,
@@ -69,6 +64,7 @@ import {
   createProviderContext,
   UnavailableProviderAdapter,
   type MutableProviderRegistry,
+  libraryBindingDigest,
   type ProviderRegistry,
 } from "./provider-registry.ts";
 import { BundledProviderPreferenceStore } from "./bundled-provider-preferences.ts";
@@ -303,25 +299,23 @@ type ParsedSearchInput = Omit<z.infer<typeof SearchInput>, "providerIds" | "resu
 const templateKey = (providerId: string, templateId: string) => `${providerId} ${templateId}`;
 
 function searchQueryDigest(input: ParsedSearchInput) {
-  return sha256(
-    canonicalJson({
-      schema: "figure-library.search-query.v1",
-      query: input.query,
-      dataProfile: input.dataProfile ?? null,
-      visualProfile: input.visualProfile ?? null,
-      assetKind: input.assetKind ?? null,
-      language: input.language ?? null,
-      plotFamily: input.plotFamily ?? null,
-      reviewStatus: input.reviewStatus ?? null,
-      codeStatus: input.codeStatus ?? null,
-      providerIds: [...input.providerIds].sort(),
-      limit: input.limit,
-      browse: input.browse === true,
-      ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
-      ...(input.domain ? { domain: input.domain } : {}),
-      ...(input.templateKeys ? { templateKeys: [...input.templateKeys].sort() } : {}),
-    }),
-  );
+  return canonicalJsonSha256({
+    schema: "figure-library.search-query.v1",
+    query: input.query,
+    dataProfile: input.dataProfile ?? null,
+    visualProfile: input.visualProfile ?? null,
+    assetKind: input.assetKind ?? null,
+    language: input.language ?? null,
+    plotFamily: input.plotFamily ?? null,
+    reviewStatus: input.reviewStatus ?? null,
+    codeStatus: input.codeStatus ?? null,
+    providerIds: [...input.providerIds].sort(),
+    limit: input.limit,
+    browse: input.browse === true,
+    ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
+    ...(input.domain ? { domain: input.domain } : {}),
+    ...(input.templateKeys ? { templateKeys: [...input.templateKeys].sort() } : {}),
+  });
 }
 
 function previewFailure(prefix: string, error: unknown): CallToolResult {
@@ -1272,7 +1266,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             const existing = new Uint8Array(await fs.readFile(outputPath));
-            if (createHash("sha256").update(existing).digest("hex") !== sha256) {
+            if (sha256Hex(existing) !== sha256) {
               throw new Error(`refusing to overwrite a different preview: ${outputPath}`);
             }
           }

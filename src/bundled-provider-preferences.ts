@@ -1,8 +1,7 @@
+import { canonicalJsonSha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson } from "./canonical-json.ts";
 import type { MutableProviderRegistry } from "./provider-registry.ts";
 import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID } from "./providers.ts";
 import { COMMUNITY_PROVIDER_ID } from "./public-catalog-provider.ts";
@@ -41,10 +40,6 @@ export interface BundledProviderChangePlan {
   warnings: string[];
   createdAt: string;
   planDigest: string;
-}
-
-function sha256(value: string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function nowIso() {
@@ -123,7 +118,7 @@ export class BundledProviderPreferenceStore {
       ],
       createdAt: nowIso(),
     };
-    const plan = { ...publicPlan, planDigest: sha256(canonicalJson(publicPlan)) };
+    const plan = { ...publicPlan, planDigest: canonicalJsonSha256(publicPlan) };
     this.plans.set(plan.planDigest, { plan, expiresAt: Date.now() + PLAN_TTL_MS });
     return plan;
   }

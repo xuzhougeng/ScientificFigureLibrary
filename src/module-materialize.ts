@@ -1,6 +1,7 @@
+import { sha256 } from "./digests.ts";
 import { crc32 } from "./crc32.ts";
 import { replaceSourcePackFile, withSourcePackWriteLock } from "./source-pack-cache.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
@@ -79,10 +80,6 @@ function assertPublicLicense(value: string, label: string) {
   ) {
     throw new Error(`${label} does not establish public redistribution rights`);
   }
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

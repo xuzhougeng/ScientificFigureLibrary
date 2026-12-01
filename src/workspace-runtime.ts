@@ -1,9 +1,9 @@
+import { canonicalJsonSha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson } from "./canonical-json.ts";
 import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 
 export const WORKSPACE_LOCATOR_SCHEMA = "figure-library.workspace-locator.v1" as const;
@@ -73,10 +73,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function sha256(value: string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -108,7 +104,7 @@ function validateWorkspaceLocator(value: unknown): WorkspaceLocatorV1 {
 async function readWorkspaceLocator(locatorPath: string) {
   try {
     const value = validateWorkspaceLocator(await readJson(locatorPath));
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -309,7 +305,7 @@ export async function planGlobalWorkspaceBinding(options: {
   };
   return {
     ...withoutDigest,
-    planDigest: sha256(canonicalJson(withoutDigest)),
+    planDigest: canonicalJsonSha256(withoutDigest),
   };
 }
 
@@ -322,7 +318,7 @@ function validateWorkspaceBindingPlan(plan: WorkspaceBindingPlanV1) {
     !path.isAbsolute(plan.locatorPath) ||
     !path.isAbsolute(plan.workspaceDirectory) ||
     !HASH.test(planDigest) ||
-    sha256(canonicalJson(withoutDigest)) !== planDigest
+    canonicalJsonSha256(withoutDigest) !== planDigest
   ) {
     throw new Error("invalid Local workspace binding plan");
   }

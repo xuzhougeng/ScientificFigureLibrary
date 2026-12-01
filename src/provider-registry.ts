@@ -1,6 +1,6 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { sameNativeTarget } from "./native-target.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CatalogIndex } from "./catalog.ts";
@@ -204,21 +204,15 @@ export interface MutableProviderRegistry extends ProviderRegistry {
 
 const DISPLAY_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-export function providerSha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-export function providerLibraryBindingDigest(context: CurrentLibraryContext) {
-  return providerSha256(
-    canonicalJson({
-      schema: "figure-library.preview-library-binding.v1",
-      root: path.resolve(context.snapshot.root),
-      contextKey: context.snapshot.contextKey,
-      libraryId: context.snapshot.libraryId ?? null,
-      configRevision: context.snapshot.configRevision,
-      markerDigest: context.snapshot.markerDigest ?? null,
-    }),
-  );
+export function libraryBindingDigest(context: CurrentLibraryContext) {
+  return canonicalJsonSha256({
+    schema: "figure-library.preview-library-binding.v1",
+    root: path.resolve(context.snapshot.root),
+    contextKey: context.snapshot.contextKey,
+    libraryId: context.snapshot.libraryId ?? null,
+    configRevision: context.snapshot.configRevision,
+    markerDigest: context.snapshot.markerDigest ?? null,
+  });
 }
 
 function localIdentity(selector: ExactTemplateSelector) {
@@ -1159,7 +1153,7 @@ async function completePreview(
     byteLength: loaded.bytes.byteLength,
     mimeType: loaded.mimeType as LoadedProviderPreview["mimeType"],
     extension: loaded.extension,
-    sha256: providerSha256(loaded.bytes),
+    sha256: sha256(loaded.bytes),
   };
 }
 
@@ -1358,7 +1352,7 @@ export class DefaultProviderRegistry implements ProviderRegistry {
         revision: await this.get(providerId).revision(context),
       })),
     );
-    const libraryBinding = providerLibraryBindingDigest(context.library);
+    const libraryBinding = libraryBindingDigest(context.library);
     // Bundled catalogs return the same immutable object on every call; hashing their multi-MB
     // canonical JSON once lets repeated stale checks reuse the identical digest.
     const key = canonicalJson({
@@ -1368,23 +1362,21 @@ export class DefaultProviderRegistry implements ProviderRegistry {
     });
     const cached = this.#catalogRevisions.get(key);
     if (cached) return cached;
-    const digest = providerSha256(
-      canonicalJson({
-        schema: "figure-library.search-catalog-revision.v1",
-        providers: unique,
-        libraryBinding,
-        revisions,
-      }),
-    );
+    const digest = canonicalJsonSha256({
+      schema: "figure-library.search-catalog-revision.v1",
+      providers: unique,
+      libraryBinding,
+      revisions,
+    });
     this.#catalogRevisions.set(key, digest);
     while (this.#catalogRevisions.size > 32) this.#catalogRevisions.delete(this.#catalogRevisions.keys().next().value as string);
     return digest;
   }
 
   private revisionDigest(revision: unknown) {
-    if (!revision || typeof revision !== "object") return providerSha256(canonicalJson(revision));
+    if (!revision || typeof revision !== "object") return canonicalJsonSha256(revision);
     let digest = this.#revisionDigests.get(revision);
-    if (!digest) this.#revisionDigests.set(revision, (digest = providerSha256(canonicalJson(revision))));
+    if (!digest) this.#revisionDigests.set(revision, (digest = canonicalJsonSha256(revision)));
     return digest;
   }
 

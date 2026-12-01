@@ -1,4 +1,5 @@
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { createPublicKey, verify } from "node:crypto";
 import type { LookupAddress, LookupOptions } from "node:dns";
 import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
@@ -9,7 +10,6 @@ import path from "node:path";
 import { networkProxySnapshot, parseLoopbackHttpProxy } from "./network-access.ts";
 import { unzipSync, type UnzipFileInfo } from "fflate";
 import { PNG } from "pngjs";
-import { canonicalJson } from "./canonical-json.ts";
 import { assertPortableFilesystemSegment, portableCaseFold } from "./library-runtime.ts";
 import { STRICT_SEMVER } from "./semver.ts";
 
@@ -48,10 +48,6 @@ const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
 const ZIP_LOCAL_SIGNATURE = 0x04034b50;
 const ZIP_EOCD_SIGNATURE = 0x06054b50;
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -849,7 +845,7 @@ function parseCatalog(bytes: Uint8Array, providerId: string): PersonalCatalogObs
       templateId,
       releaseVersion,
       contentDigest,
-      entrySha256: sha256(canonicalJson(raw)),
+      entrySha256: canonicalJsonSha256(raw),
       identity,
       preview,
     });

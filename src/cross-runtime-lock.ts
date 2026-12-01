@@ -1,9 +1,10 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { atomicWriteJson } from "./atomic-file.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
+import { compareCanonicalStrings } from "./canonical-json.ts";
 
 export const LIBRARY_WRITE_LOCK_OWNER_SCHEMA =
   "figure-library.write-lock-owner.v1" as const;
@@ -21,10 +22,6 @@ const SAFE_OPERATION_ID = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function withoutDigest<T extends { planDigest?: string }>(value: T) {
@@ -214,7 +211,7 @@ export async function inspectLibraryWriteLock(
       return {
         directory,
         exists: true,
-        digest: sha256(canonicalJson([entry])),
+        digest: canonicalJsonSha256([entry]),
         entries: [entry],
         ownerValid: false,
         heartbeatValid: false,
@@ -268,7 +265,7 @@ export async function inspectLibraryWriteLock(
       sha256: sha256(bytes),
     });
   }
-  const digest = sha256(canonicalJson(entries));
+  const digest = canonicalJsonSha256(entries);
   let owner: LibraryWriteLockOwnerV1 | undefined;
   let heartbeat: LibraryWriteLockHeartbeatV1 | undefined;
   try {
@@ -498,7 +495,7 @@ export async function planLibraryWriteLockRecovery(options: {
   };
   return {
     ...withoutPlanDigest,
-    planDigest: sha256(canonicalJson(withoutPlanDigest)),
+    planDigest: canonicalJsonSha256(withoutPlanDigest),
   };
 }
 
@@ -509,7 +506,7 @@ function validateRecoveryPlan(plan: LibraryWriteLockRecoveryPlanV1) {
   if (
     typeof plan.planDigest !== "string" ||
     !HASH.test(plan.planDigest) ||
-    sha256(canonicalJson(withoutDigest(plan))) !== plan.planDigest
+    canonicalJsonSha256(withoutDigest(plan)) !== plan.planDigest
   ) {
     throw new Error("invalid write-lock recovery plan digest");
   }

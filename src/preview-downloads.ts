@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "./digests.ts";
 import { replaceFileAtomically } from "./atomic-file.ts";
 import fs from "node:fs/promises";
 import { resolveLibraryRuntimeSnapshotSync } from "./library-runtime.ts";
@@ -23,8 +23,6 @@ const ManifestSchema = z.object({
 }).strict();
 export type PreviewDownloadFile = z.infer<typeof FileSchema>;
 export interface PreviewDownloadOptions { cacheDirectory?: string; fetcher?: Pick<SecureProviderSourceFetcher, "fetch"> }
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
 const CACHE_FILE = /^[a-f0-9]{64}\.(png|jpe?g|webp|gif)$/u;
 const PREFETCH_CONCURRENCY = 4;
 const cacheExtension = (relative: string) => path.posix.extname(relative).toLowerCase();

@@ -1,7 +1,8 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { outcome as envelope, structuredConfirmationTerminal as reply } from "./tool-outcome.ts";
 import { targetPathDigest } from "./native-target.ts";
 import type { OperationRegistry } from "./service/operations.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -150,14 +151,6 @@ type PublicationExportFaultPoint = "after_export_intent" | "before_export_receip
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function digest(value: unknown) {
-  return createHash("sha256").update(canonicalJson(value)).digest("hex");
-}
-
-function sha256(bytes: Uint8Array | string) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function failure(error: unknown): CallToolResult {
@@ -393,7 +386,7 @@ function validateIntent(value: unknown): ExportIntent {
   if (
     plan.schema !== "figure-library.publication-export-plan.v1" ||
     plan.planDigest !== value.planDigest ||
-    digest((({ planDigest: _planDigest, ...withoutDigest }) => withoutDigest)(plan)) !== plan.planDigest ||
+    canonicalJsonSha256((({ planDigest: _planDigest, ...withoutDigest }) => withoutDigest)(plan)) !== plan.planDigest ||
     canonicalJson(plan.exactSelector) !== canonicalJson(value.exactSelector) ||
     value.exactSelectorDigest !== exactSelectorDigest(value.exactSelector)
   ) {
@@ -418,7 +411,7 @@ function validateReceipt(value: unknown): ExportReceipt {
       !HASH.test(entry.sha256)
     ) ||
     value.exactSelectorDigest !== exactSelectorDigest(value.exactSelector) ||
-    value.inventoryDigest !== digest(value.inventory)
+    value.inventoryDigest !== canonicalJsonSha256(value.inventory)
   ) {
     throw new Error("publication export receipt digest mismatch");
   }
@@ -574,7 +567,7 @@ export async function createPublicationExportPlan(input: {
     expectedTargetState: "missing" as const,
     written: false as const,
   };
-  return { ...withoutDigest, planDigest: digest(withoutDigest) };
+  return { ...withoutDigest, planDigest: canonicalJsonSha256(withoutDigest) };
 }
 
 function outputTemplate(plan: PublicationExportPlan, contentDigest: string) {
@@ -601,7 +594,7 @@ function outputTemplate(plan: PublicationExportPlan, contentDigest: string) {
 
 function publicationContentDigest(plan: PublicationExportPlan) {
   const selected = plan.declarations.filter((item) => item.include);
-  return digest({
+  return canonicalJsonSha256({
     schema: "figure-library.public-template-content-digest.v1",
     providerId: PUBLIC_PROVIDER_ID,
     templateId: plan.exactSelector.identity.templateId,
@@ -966,7 +959,7 @@ export function definePublicationExportOperations(options: {
           targetPathDigest: targetPathDigest(target),
           submissionContentDigest: applied.contentDigest,
           inventory: applied.inventory,
-          inventoryDigest: digest(applied.inventory),
+          inventoryDigest: canonicalJsonSha256(applied.inventory),
           appliedAt: new Date().toISOString(),
         };
         await options.faultInjector?.("before_export_receipt", {

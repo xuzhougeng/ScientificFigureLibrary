@@ -1,5 +1,5 @@
+import { sha256 } from "../digests.ts";
 import { replaceFileAtomically } from "../atomic-file.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -34,7 +34,7 @@ export class CustomTagStore {
   constructor(current: () => Promise<LibraryRuntimeSnapshot>, directory = userStatePaths().config("custom-tags")) {
     this.current = current; this.directory = directory;
   }
-  file(libraryId: string) { return path.join(this.directory, `${createHash("sha256").update(libraryId).digest("hex")}.json`); }
+  file(libraryId: string) { return path.join(this.directory, `${sha256(libraryId)}.json`); }
   private async read(libraryId?: string): Promise<CustomTagEntry[]> {
     if (!libraryId) return [];
     let handle;

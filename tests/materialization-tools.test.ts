@@ -21,13 +21,13 @@ import {
   DefaultProviderRegistry,
   LocalPublishedProviderAdapter,
   ModuleCatalogProviderAdapter,
+  libraryBindingDigest,
   type ProviderRegistry,
 } from "../src/provider-registry.ts";
 import { ModuleCatalogIndex } from "../src/module-catalog.ts";
 import { ProviderSourceManager, type ProviderSourcePaths } from "../src/provider-sources.ts";
 import { createServer } from "../src/server.ts";
 import {
-  libraryBindingDigest,
   loadProviderPreview,
   searchCatalogRevision,
 } from "../src/preview-service.ts";

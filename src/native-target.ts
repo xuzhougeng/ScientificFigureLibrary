@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
+import { canonicalJsonSha256 } from "./digests.ts";
 import path from "node:path";
-import { canonicalJson } from "./canonical-json.ts";
 
 /** Lexical identity in plans/receipts, not proof of filesystem containment or
  * equality of inodes. Library binding deliberately preserves Unicode spelling. */
@@ -14,7 +13,7 @@ export function sameNativeTarget(left: string, right: string) {
 }
 
 export function targetPathDigest(target: string, platform = process.platform) {
-  return createHash("sha256").update(canonicalJson({
+  return canonicalJsonSha256({
     schema: "figure-library.native-target-path.v1", platform, path: nativeTargetKey(target, platform),
-  })).digest("hex");
+  });
 }

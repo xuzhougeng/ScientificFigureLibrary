@@ -1,5 +1,5 @@
+import { sha256 } from "./digests.ts";
 import { replaceFileAtomically } from "./atomic-file.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { decode as decodeJpeg, encode as encodeJpeg } from "jpeg-js";
@@ -119,18 +119,12 @@ export function dataUrlFrom(bytes: Uint8Array, mimeType: string) {
   return `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`;
 }
 
-function sha256Hex(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function renditionCacheKey(input: {
   sourceSha256: string;
   purpose: TransportImagePurpose;
   maxDataUrlBytes: number;
 }) {
-  return sha256Hex(
-    `${input.sourceSha256}\0${input.purpose}\0${budgetBucket(input.maxDataUrlBytes)}\0${ENCODER_POLICY_VERSION}`,
-  );
+  return sha256(`${input.sourceSha256}\0${input.purpose}\0${budgetBucket(input.maxDataUrlBytes)}\0${ENCODER_POLICY_VERSION}`);
 }
 
 function cacheDirectory(libraryRoot: string) {
@@ -368,7 +362,7 @@ async function readCache(directory: string, key: string): Promise<PreparedTransp
     if (
       meta.schema !== "figure-library.transport-image-cache.v1" ||
       meta.encoderPolicyVersion !== ENCODER_POLICY_VERSION ||
-      meta.renditionHash !== sha256Hex(imageBytes) ||
+      meta.renditionHash !== sha256(imageBytes) ||
       (meta.outputMime !== "image/png" && meta.outputMime !== "image/jpeg" && meta.outputMime !== "image/webp")
     ) {
       await Promise.allSettled([fs.unlink(metaFile), fs.unlink(imageFile)]);
@@ -455,7 +449,7 @@ function success(input: {
     dataUrl,
     transportBytes: input.bytes,
     transportMime: input.mime,
-    transportSha256: sha256Hex(input.bytes),
+    transportSha256: sha256(input.bytes),
     width: input.width,
     height: input.height,
     inlineBytes: dataUrl.length,
@@ -746,7 +740,7 @@ export async function prepareThumbnailImage(input: {
   if (header.mimeType !== "image/png" && header.mimeType !== "image/jpeg") {
     return fail("unsupported", { attemptCount: 0, startedAt, budgetBytes: THUMBNAIL_MAX_BYTES, purpose });
   }
-  const key = sha256Hex(`${input.sourceSha256}\0thumbnail\0${THUMBNAIL_MAX_WIDTH}\0${THUMBNAIL_POLICY_VERSION}\0${ENCODER_POLICY_VERSION}`);
+  const key = sha256(`${input.sourceSha256}\0thumbnail\0${THUMBNAIL_MAX_WIDTH}\0${THUMBNAIL_POLICY_VERSION}\0${ENCODER_POLICY_VERSION}`);
   const existing = inflight.get(key);
   if (existing) return existing;
   const work = (async () => {

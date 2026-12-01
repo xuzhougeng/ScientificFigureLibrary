@@ -1,8 +1,7 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { type OperationRegistry, resourceTemplate } from "./service/operations.ts";
-import { createHash } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { canonicalJson } from "./canonical-json.ts";
 import { PreviewProtocolError } from "./preview-confirmation.ts";
 import { outcome, terminal } from "./tool-outcome.ts";
 import { SEARCH_MAX_PAGE_DATA_URL_BYTES } from "./transport-image.ts";
@@ -10,13 +9,11 @@ import type { TemplateCandidate } from "./types.ts";
 
 export const MAX_CANDIDATE_IMAGES = 12;
 export const CANDIDATE_IMAGE_URI_TEMPLATE = "figure-library://candidate-images/{resultSetId}/{candidateId}";
-const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
-
 export function scopedCandidateId(resultSetId: string, candidate: TemplateCandidate) {
-  return `candidate-${digest(canonicalJson({
+  return `candidate-${canonicalJsonSha256({
     schema: "figure-library.result-candidate.v1", resultSetId,
     providerId: candidate.providerId, exactSelector: candidate.exactSelector,
-  })).slice(0, 32)}`;
+  }).slice(0, 32)}`;
 }
 
 export function candidateImageUri(resultSetId: string, candidateId: string) {
@@ -44,7 +41,7 @@ export function defineCandidateImages(operations: OperationRegistry, options: {
         candidateId, providerId: candidate.providerId, exactSelector: candidate.exactSelector,
         title: candidate.title, uri: candidateImageUri(resultSetId, candidateId),
         sourceSha256: candidate.previewSha256,
-        mimeType: match[1]!, byteLength: bytes.byteLength, sha256: digest(bytes), data: match[2]!,
+        mimeType: match[1]!, byteLength: bytes.byteLength, sha256: sha256(bytes), data: match[2]!,
       };
     });
   };

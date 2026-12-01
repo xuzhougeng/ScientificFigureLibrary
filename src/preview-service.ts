@@ -3,8 +3,6 @@ import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {
   createDefaultProviderRegistry,
   createProviderContext,
-  providerLibraryBindingDigest,
-  providerSha256,
   type LoadedProviderPreview,
   type ProviderRegistry,
 } from "./provider-registry.ts";
@@ -12,10 +10,6 @@ import type { ModuleCatalogIndex } from "./module-catalog.ts";
 import type { OfficialOpenFigureRuntime } from "./open-figure-official-source.ts";
 import { assertExactTemplateSelector } from "./providers.ts";
 import type { ExactTemplateSelector } from "./types.ts";
-
-export type { LoadedProviderPreview } from "./provider-registry.ts";
-export const sha256 = providerSha256;
-export const libraryBindingDigest = providerLibraryBindingDigest;
 
 export async function searchCatalogRevision(
   context: CurrentLibraryContext,

@@ -1,6 +1,7 @@
+import { sha256 } from "./digests.ts";
 import { replaceSourcePackFile, withSourcePackWriteLock } from "./source-pack-cache.ts";
 import { gitBlobSha1 } from "./git-blob.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync, type UnzipFileInfo } from "fflate";
@@ -64,10 +65,6 @@ interface SourcePackManifest {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function sha256(bytes: Uint8Array | string): string {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function figureYaMaterializePlanDigest(selector: FigureYaExactSelector): string {

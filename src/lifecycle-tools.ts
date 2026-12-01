@@ -1,6 +1,6 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { outcome as envelope, outcomeText, lifecycleTerminal as terminalResult, type ToolNextAction as NextAction } from "./tool-outcome.ts";
 import type { OperationRegistry } from "./service/operations.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -35,10 +35,6 @@ const MAX_REVISION_BYTES = 512 * 1024 * 1024;
 
 function jsonValue(value: unknown): JsonValue {
   return canonicalJsonClone(value) as JsonValue;
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function blockedResult(code: string, prefix: string, error: unknown, nextAction: NextAction) {
@@ -293,7 +289,7 @@ class PublicPlanCache {
 
   remember(entry: Omit<CachedPlan, "publicDigest" | "expiresAt">) {
     this.prune();
-    const publicDigest = sha256(canonicalJson(entry.digestPayload));
+    const publicDigest = canonicalJsonSha256(entry.digestPayload);
     const existing = this.entries.get(publicDigest);
     if (existing && existing.expiresAt > Date.now()) return existing;
     const stored = { ...entry, publicDigest, expiresAt: Date.now() + PLAN_CACHE_TTL_MS };
@@ -719,7 +715,7 @@ export async function directCandidate(input: WorkingPlanRequest, proposed = fals
       assetIds: verified.map((asset) => asset.assetId).sort(),
     },
   );
-  const importId = input.intake?.importId ?? `import-${sha256(canonicalJson({ adapterId, sourceManifest, requiredAssetSha256 })).slice(0, 24)}`;
+  const importId = input.intake?.importId ?? `import-${canonicalJsonSha256({ adapterId, sourceManifest, requiredAssetSha256 }).slice(0, 24)}`;
   return {
     title: input.title!,
     titleEn: input.titleEn,

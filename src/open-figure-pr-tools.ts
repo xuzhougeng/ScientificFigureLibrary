@@ -1,3 +1,4 @@
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
 import {
   type GhRunner, GhInvocationError, createGhCliRunner,
@@ -6,7 +7,6 @@ import {
 } from "./github-client.ts";
 import { userStatePaths } from "./user-state-paths.ts";
 import type { OperationRegistry } from "./service/operations.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -145,10 +145,6 @@ interface OpenFigureReceipt {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function validatePortablePath(value: string) {
@@ -417,7 +413,7 @@ function branchName(moduleId: string, digest: string) {
 }
 
 function planWithDigest(plan: Omit<OpenFigurePrPlan, "planDigest">): OpenFigurePrPlan {
-  const planDigest = sha256(canonicalJson(plan));
+  const planDigest = canonicalJsonSha256(plan);
   return { ...plan, planDigest };
 }
 
