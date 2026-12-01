@@ -5,7 +5,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { createSearchResultReceiver, parseSearchToolResult } from "../app/search-result-receiver.ts";
-import type { Candidate, SearchResult } from "../app/view.ts";
+import type { Candidate, SearchResult } from "../app/search-result.ts";
 
 // Public, synthetic fixtures only. No user Library, bindings, images or tokens.
 const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

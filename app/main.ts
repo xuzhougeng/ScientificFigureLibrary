@@ -22,10 +22,9 @@ import {
   renderCandidateCards,
   renderPlotSetBar,
   mountExactPreviewImage,
-  type Candidate,
   type DetailViewElements,
-  type SearchResult,
 } from "./view.ts";
+import type { Candidate, SearchResult } from "./search-result.ts";
 import { VERSION } from "../src/version.ts";
 import {
   applyWorkbenchDisplayMode,

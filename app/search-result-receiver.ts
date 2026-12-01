@@ -1,4 +1,4 @@
-import { parseSearchResult, type Candidate, type SearchResult } from "./view.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "./search-result.ts";
 
 function record(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)

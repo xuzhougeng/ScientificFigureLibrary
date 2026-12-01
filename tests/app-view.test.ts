@@ -13,12 +13,10 @@ import {
   announceSelectionChange,
   mountExactPreviewImage,
   openCandidateDetail,
-  parseSearchResult,
   renderCandidateCards,
   renderPlotSetBar,
-  type Candidate,
-  type SearchResult,
 } from "../app/view.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "../app/search-result.ts";
 import { VERSION } from "../src/version.ts";
 import { createIcon, setButtonContent } from "../app/icons.ts";
 import { mountPlottingTips } from "../app/plotting-tips.ts";
@@ -190,6 +188,10 @@ test("search result hydrates App thumbnails from component-only metadata", () =>
   const parsed = parseSearchResult(structured, {
     candidatePreviews: {
       [rawCandidate.candidateId]: {
+        // Component-only delivery data is never authoritative for these fields.
+        providerId: "wrong-provider",
+        exactSelector: null,
+        reviewStatus: "approved",
         previewDataUrl: dataUrl,
         previewMimeType: "image/png",
         previewByteLength: 68,
@@ -197,6 +199,9 @@ test("search result hydrates App thumbnails from component-only metadata", () =>
       },
     },
   });
+  assert.equal(parsed?.candidates[0]?.providerId, rawCandidate.providerId);
+  assert.deepEqual(parsed?.candidates[0]?.exactSelector, rawCandidate.exactSelector);
+  assert.equal(parsed?.candidates[0]?.reviewStatus, rawCandidate.reviewStatus);
   assert.equal(parsed?.candidates[0]?.previewDataUrl, dataUrl);
 });
 

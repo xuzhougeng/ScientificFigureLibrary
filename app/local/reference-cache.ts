@@ -1,4 +1,4 @@
-import type { Candidate } from "../view.ts";
+import type { Candidate } from "../search-result.ts";
 import { bindModalScrollLock } from "../view.ts";
 import type { ReferenceCacheStatus, ReferencePackFiles } from "../../src/local/reference-cache.ts";
 import { api } from "./api.ts";

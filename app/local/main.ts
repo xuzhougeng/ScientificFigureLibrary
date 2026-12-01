@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SFL_BRAND_ICON_DATA_URI } from "../brand.ts";
-import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, parseSearchResult, renderCandidateCards, type Candidate, type DetailViewElements, type SearchResult } from "../view.ts";
+import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, renderCandidateCards, type DetailViewElements } from "../view.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "../search-result.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { api, call, details, imageData, imageHash, record, records, requireResult, upload } from "./api.ts";
 import { formatUserNetworkError } from "../../src/process-log.ts";
@@ -12,7 +13,8 @@ import { mountClientUpdates } from "./updates.ts";
 import { PAGE_STORAGE_KEY, PAGE_TITLES, galleryCacheActionLabel, galleryMissingCount, isPageId, pageHash, prefetchButtonLabel, readSavedPage, type PageId } from "./ui-state.ts";
 import { canonicalJson } from "../../src/canonical-json.ts";
 import { appliedFilter, cardFacetChips, facetLabel, renderFacets, type FacetFilter } from "./facets.ts";
-import { mountColorPanel, type ReferenceCodeColors } from "./colors.ts";
+import type { ReferenceCodeColors } from "../../src/local/reference-cache.ts";
+import { mountColorPanel } from "./colors.ts";
 import "../styles.css";
 import "./styles.css";
 

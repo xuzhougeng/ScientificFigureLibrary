@@ -2,17 +2,11 @@ import {
   extractImagePalette,
   formatColors,
   sampleColor,
-  type CodeColorReport,
   type ColorCopyFormat,
   type RgbaImage,
 } from "../../src/color-palette.ts";
 
-/** Code colours as returned by `/api/reference-colors`. */
-export interface ReferenceCodeColors extends CodeColorReport {
-  source: "reference_pack" | "catalog_text" | "unavailable";
-  files: string[];
-  canCache: boolean;
-}
+import type { ReferenceCodeColors } from "../../src/local/reference-cache.ts";
 
 const FORMAT_KEY = "sfl-color-format";
 const FORMAT_LABELS: Array<[ColorCopyFormat, string]> = [["hex", "HEX"], ["r", "R 向量"], ["python", "Python 列表"]];
