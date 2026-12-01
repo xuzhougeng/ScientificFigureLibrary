@@ -3,6 +3,7 @@
 // then uninstalls and checks that the program directory and uninstall entry
 // are gone. Per-user setup still registers HKCU uninstall data and a Start
 // menu shortcut while it runs; both are removed by the uninstall step.
+import { isolateTestEnvironment } from "./test-environment.mjs";
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -34,8 +35,9 @@ try {
   }
   if (!registered()) throw new Error('Setup did not register an uninstall entry');
 
-  const env = { ...process.env, PATH: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'), FIGURE_LIBRARY_DIR: path.join(root, 'library'), SFL_WORKSPACE_LOCATOR_PATH: path.join(root, 'config/workspace.json'), SFL_DIAGNOSTICS_DIR: path.join(root, 'diagnostics'), SFL_PREVIEW_CACHE_DIR: path.join(root, 'library', 'indexes', 'preview-cache', 'v1'), APPDATA: path.join(root, 'config'), LOCALAPPDATA: path.join(root, 'data'), SFL_OPEN_FIGURE_AUTO_REFRESH: '0', SFL_NO_BROWSER: '1' };
-  delete env.FIGURE_WORKSPACE_DIR;
+  const env = isolateTestEnvironment({ ...process.env }, root, path.join(root, 'library'));
+  env.PATH = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  env.SFL_NO_BROWSER = '1';
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   execFileSync(path.join(app, 'SFL.exe'), ['--smoke'], { cwd: root, env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 120_000 });

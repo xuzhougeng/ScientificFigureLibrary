@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { isolateTestEnvironment } from "./test-environment.mjs";
 import { assertExactToolInventory } from "./standard-tool-inventory.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -33,17 +34,7 @@ await fs.writeFile(
   `${JSON.stringify({ schema: "figure-library.smoke-execution.v1", exitCode: 0 })}\n`,
 );
 
-const childEnvironment = Object.fromEntries(
-  Object.entries(process.env).filter((entry) => typeof entry[1] === "string"),
-);
-childEnvironment.FIGURE_LIBRARY_DIR = libraryDirectory;
-for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]) childEnvironment[key] = path.join(smokeRoot, "user-state");
-childEnvironment.SFL_DIAGNOSTICS_DIR = path.join(smokeRoot, "diagnostics");
-childEnvironment.SFL_WORKSPACE_LOCATOR_PATH = path.join(smokeRoot, "user-state", "workspace.json");
-childEnvironment.SFL_PREVIEW_CACHE_DIR = path.join(smokeRoot, "library", "indexes", "preview-cache", "v1");
-childEnvironment.SFL_OPEN_FIGURE_AUTO_REFRESH = "0";
-childEnvironment.SFL_MCP_UPDATE_NOTICES = "0";
-delete childEnvironment.FIGURE_WORKSPACE_DIR;
+const childEnvironment = isolateTestEnvironment({ ...process.env }, smokeRoot, libraryDirectory);
 
 const client = new Client({ name: "scientific-figure-library-smoke", version: VERSION });
 const transport = new StdioClientTransport({

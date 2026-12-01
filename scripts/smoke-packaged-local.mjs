@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isolateTestEnvironment } from "./test-environment.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -26,14 +27,7 @@ try {
   }
   const root = path.join(scratch, packageRoot);
   const state = path.join(scratch, "user-state");
-  const env = { ...process.env };
-  for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]) env[key] = state;
-  delete env.FIGURE_LIBRARY_DIR; delete env.FIGURE_WORKSPACE_DIR;
-  env.SFL_DIAGNOSTICS_DIR = path.join(scratch, "diagnostics");
-  env.SFL_WORKSPACE_LOCATOR_PATH = path.join(state, "workspace.json");
-  env.SFL_PREVIEW_CACHE_DIR = path.join(scratch, "preview-cache");
-  env.SFL_OPEN_FIGURE_AUTO_REFRESH = "0";
-  env.SFL_MCP_UPDATE_NOTICES = "0";
+  const env = isolateTestEnvironment({ ...process.env }, state);
   env.SFL_NO_BROWSER = "1";
   const bundledNode = path.join(root, "runtime/node.exe");
   const executable = await fs.access(bundledNode).then(() => bundledNode, () => process.execPath);

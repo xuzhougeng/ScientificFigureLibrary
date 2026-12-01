@@ -1,3 +1,4 @@
+import { isolateTestEnvironment } from "./test-environment.mjs";
 import { assertExactToolInventory } from "./standard-tool-inventory.ts";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -376,14 +377,7 @@ export async function smokePackagedNpm(options) {
   const entry = path.join(root, "dist", "index.js");
   await fs.mkdir(foreignProjectDirectory, { recursive: true });
   await fs.mkdir(isolatedUserState, { recursive: true });
-  const environment = Object.fromEntries(
-    Object.entries(process.env).filter((item) => typeof item[1] === "string"),
-  );
-  delete environment.FIGURE_LIBRARY_DIR;
-  environment.APPDATA = isolatedUserState;
-  environment.LOCALAPPDATA = isolatedUserState;
-  environment.XDG_CONFIG_HOME = isolatedUserState;
-  environment.XDG_DATA_HOME = isolatedUserState;
+  const environment = isolateTestEnvironment({ ...process.env }, isolatedUserState);
   let stderr = "";
   const client = new Client({ name: "sfl-npm-foreign-cwd-smoke", version: options.version });
   try {

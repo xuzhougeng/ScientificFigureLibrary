@@ -35,7 +35,7 @@
 
 | 场景 | 命令 |
 | --- | --- |
-| 定向测试 | `node --test tests/<name>.test.ts` |
+| 隔离定向测试（可传多个文件） | `npm test -- tests/<name>.test.ts` |
 | 完整测试（含版本同步检查） | `npm test` |
 | 类型检查及构建 | `npm run build` |
 | 构建及 MCP smoke | `npm run test:smoke` |
