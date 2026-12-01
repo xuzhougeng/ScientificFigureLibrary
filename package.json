@@ -77,6 +77,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build && vite build --config vite.local.config.ts && node scripts/esbuild-server.mjs",
     "catalog": "node scripts/build-catalog.mjs",
+    "architecture:check": "node scripts/architecture.mjs",
     "package:source-pack": "node scripts/package-source-pack.mjs",
     "package:npm": "node scripts/release-preflight.mjs && npm run build && node scripts/package-npm.mjs",
     "package:wisp": "node scripts/release-preflight.mjs && npm run build && node scripts/package-wisp.mjs",

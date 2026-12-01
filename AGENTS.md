@@ -17,6 +17,7 @@
 - `app/`：MCP App 界面。`tests/`：Node 测试。`scripts/`：构建、目录生成、版本和打包脚本。`design/brand/`：图标的可编辑源文件，不随包分发。
 - `skills/`：随插件分发给宿主的绘图指导。`.wisp-plugin/`、`.codex-plugin/`、`.claude-plugin/`、`.cursor-plugin/`、`.pi-plugin/`、`.dsh-plugin/`：各宿主插件配置。
 - 修改工具契约前阅读 [PROTOCOL](docs/PROTOCOL.md)；修改存储、身份或 Provider 前阅读 [全局图库架构](docs/GLOBAL_LIBRARY_0.6.md)。
+- 跨模块改动先查[工程地图](docs/ARCHITECTURE.md)与[治理记录](docs/ARCHITECTURE_WORK.md)；`npm run architecture:check` 检查依赖方向与运行时循环。
 - 安装与用户流程见 [QUICKSTART](docs/QUICKSTART.md) 和 [用户手册](docs/USER_GUIDE.zh-CN.md)。历史 worktree spec 中的路径、版本和临时授权不作为当前任务的默认指令。
 
 ## 实现约束
