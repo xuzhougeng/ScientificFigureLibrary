@@ -30,18 +30,20 @@
     </section>
     <section id="discover-page" class="local-page">
       <div class="search-panel">
-      <form id="search-form" class="search-form"><label class="sr-only" for="search-query">搜索模板</label><input id="search-query" placeholder="描述你想找的图，例如：单细胞分组比例、火山图…"><button type="submit">搜索图库</button></form>
-      <div class="search-filters"><label>图片来源<select id="search-provider"><option value="">全部默认来源</option></select></label><label>自定义标签<select id="search-custom-tag"><option value="">全部自定义标签</option></select></label><label>数据特征<input id="search-data" placeholder="可选：gene、log2FC、padj"></label></div>
-
-      <div id="facets" class="facets" hidden aria-label="按研究领域和图型筛选"></div>
+      <form id="search-form" class="search-form"><label class="sr-only" for="search-query">搜索参考图</label><input id="search-query" type="search" maxlength="2000" placeholder="搜索图型或研究问题，例如：火山图"><button type="submit">搜索</button></form>
+      <details id="gallery-filters"><summary>筛选<span id="filter-summary"></span></summary>
+        <div class="search-filters"><label>图片来源<select id="search-provider"><option value="">全部默认来源</option></select></label><label id="custom-tag-filter" hidden>自定义标签<select id="search-custom-tag"><option value="">全部自定义标签</option></select></label><label id="data-filter" hidden>数据特征<input id="search-data" form="search-form" maxlength="2000" placeholder="例如：gene、log2FC、padj"></label></div>
+        <div id="facets" class="facets" hidden aria-label="按研究领域和图型筛选"></div>
+        <button id="clear-filters" type="button" class="quiet" hidden>清除筛选</button>
+      </details>
       </div>
-      <p class="gallery-help">卡片同时显示预览图和参考包是否已在本地。本地只缓存这两类：图片和参考包。选择参考后复制绘图提示词；参考包未缓存时会先下载固定版本再复制。整库预览图请到「连接外部图库」缓存。已缓存的图片可离线查看。</p>
-      <div class="results-heading" id="results-heading"><h2 id="results-title">图库</h2><span id="results-count"></span></div>
+      <div class="results-heading" id="results-heading"><h2 id="results-title">参考图</h2><span id="results-count" role="status"></span></div>
       <nav class="pagination gallery-pagination" id="local-pagination-top" hidden aria-label="图库分页"><button type="button" class="page-previous" disabled>上一页</button><span class="page-label"></span><button type="button" class="page-next" disabled>下一页</button></nav>
       <div id="gallery-loading" class="gallery-sync" role="status" aria-live="polite"><div class="gallery-sync-spinner" aria-hidden="true"></div><p>正在同步图库…</p></div>
-      <div id="empty" class="local-empty" hidden><h3>让图片成为下一次研究的起点</h3><p>打开图库即浏览全部图片。可用搜索，或按上方的研究领域和图型筛选。自己的资产在「我的图库」，也可以「创建参考图」。</p></div>
+      <div id="gallery-error" class="gallery-error" hidden><span role="status" id="gallery-error-message"></span><button type="button" id="retry-gallery" class="quiet">重试</button></div>
+      <div id="empty" class="local-empty" hidden><h3 id="empty-heading"></h3><button type="button" id="reset-gallery" class="quiet" hidden>清除条件，查看全部</button><button type="button" id="empty-import" data-page="import" hidden>创建参考图</button></div>
       <section id="cards" class="cards" aria-label="候选图片"></section>
-      <div id="selection-bar" class="local-selection" hidden><div><span id="selection-count"></span></div><button type="button" id="copy-selection">复制绘图提示词</button></div>
+      <div id="selection-bar" class="local-selection" hidden><span id="selection-count" role="status"></span><div class="selection-actions"><button type="button" id="clear-selection" class="quiet">取消选择</button><button type="button" id="copy-selection">复制绘图提示词</button></div></div>
       <nav class="pagination gallery-pagination" id="local-pagination" hidden aria-label="图库分页"><button type="button" class="page-previous" disabled>上一页</button><span class="page-label"></span><button type="button" class="page-next" disabled>下一页</button></nav>
     </section>
     <section id="library-page" class="local-page" hidden><div class="section-heading"><p>这里是你自己的图片与代码。草稿与已发布版本分别管理，与外部图库分开。</p><div class="library-toolbar"><div class="library-view-switch" role="group" aria-label="我的图库显示方式"><button type="button" id="library-gallery" aria-pressed="true">Gallery</button><button type="button" id="library-list" aria-pressed="false">List</button></div><button data-page="import">创建参考图</button></div></div><label>自定义标签<select id="library-custom-tag"><option value="">全部自定义标签</option></select></label><div id="library-items" class="library-items"></div></section>
@@ -91,19 +93,18 @@
       </section>
       <div class="settings-grid"><section class="settings-card"><h2>本机目录</h2><p>图片、代码及参考缓存统一保存在图库存储位置下，跨项目复用。请使用绝对路径。</p><form id="binding-form" class="local-form"><label>图库存储位置<input id="library-directory" required placeholder="例如：D:\ScientificFigures"></label><label>本地工作区<input id="workspace-directory" required placeholder="例如：D:\ScientificFigureWorkspace"></label><button type="submit">检查并确认目录</button></form></section>
       <section class="settings-card"><h2>系统代理</h2>
-        <p>访问 GitHub 清单和预览图时，可走本机回环 HTTP 代理（CONNECT）。目标仍是 GitHub 的 HTTPS 地址，下载后按 SHA-256 校验。默认不使用系统代理，以免 Clash fake-ip（如 198.18.x）被当成目标地址。</p>
-        <label class="checkbox"><input id="use-system-proxy" type="checkbox">使用系统代理</label>
-        <label>本地 HTTPS 代理<input id="https-proxy" placeholder="http://127.0.0.1:7897"></label>
+        <label class="checkbox"><input id="use-system-proxy" type="checkbox">通过本机代理访问 GitHub</label>
+        <label id="proxy-address" hidden>代理地址（留空自动检测）<input id="https-proxy" placeholder="例如 http://127.0.0.1:7897"></label>
         <p id="network-access-summary"></p><p id="network-access-test" role="status" aria-live="polite"></p>
         <button id="test-proxy" class="quiet" type="button">测试 GitHub 连接</button>
-        <button id="save-proxy" class="quiet">保存代理</button>
+        <button id="save-proxy" hidden>保存修改</button><button id="discard-proxy" class="quiet" hidden>放弃修改</button>
       </section></div>
       <section class="settings-card"><h2>图片缓存</h2>
         <p>安装不会下载在线图库图片。请前往「连接外部图库」选择图库并点击「缓存图片」；搜索该图库的当前页或打开精确预览也会写入同一目录。「我的图库」不需要这一步。清除后需重新缓存或再次查看；已确认图片需重新预览再保存模板。</p>
         <p>缓存目录 <code id="preview-cache-directory"></code></p>
         <p id="preview-cache-summary"></p>
         <div id="preview-cache-galleries"></div>
-        <button id="copy-cache-path" class="quiet">复制缓存路径</button><button id="clear-cache" class="quiet">清除缓存</button>
+        <button id="copy-cache-path" class="quiet">复制缓存路径</button><button id="clear-cache" class="quiet" hidden>清除图片缓存</button>
       </section>
       <button id="shutdown" class="quiet" hidden>退出本地客户端</button>
     </section>

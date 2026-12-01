@@ -21,6 +21,13 @@ body.local-client { min-width: 320px; background: #f6f7f4; color: #23382d; color
 .search-form { display: flex; gap: 10px; }
 .search-form input { flex: 1; min-width: 0; }
 .search-form button { white-space: nowrap; }
+#gallery-filters { margin-top: 10px; }
+#gallery-filters summary { width: fit-content; padding: 4px 1px; color: #405b46; cursor: pointer; overflow-wrap: anywhere; }
+#filter-summary { font-size: .9em; }
+#clear-filters { margin-top: 12px; }
+.gallery-error, .selection-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gallery-error { background: #fff4de; border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+.local-empty button { justify-self: center; margin-top: 12px; }
 .search-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 18px 0; font-size: 13px; color: #536359; }
 .search-filters label { display: grid; gap: 7px; min-width: 0; font-weight: 500; }
 .search-filters select, .search-filters input { max-width: none; }

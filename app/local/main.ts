@@ -11,6 +11,7 @@ import { cacheReferences, planReferenceCopy, referenceStatuses, referenceStatusF
 import { setButtonContent } from "../icons.ts";
 import { createCustomTagUI, LOCAL_TAG_PROVIDER } from "./custom-tags.ts";
 import { refreshCacheTasks, watchCacheTasks } from "./cache-tasks.ts";
+import { mountProxySettings } from "./proxy-settings.ts";
 import { mountClientUpdates } from "./updates.ts";
 import { PAGE_STORAGE_KEY, PAGE_TITLES, galleryCacheActionLabel, galleryMissingCount, isPageId, pageHash, prefetchButtonLabel, readSavedPage, type PageId } from "./ui-state.ts";
 import { canonicalJson } from "../../src/canonical-json.ts";
@@ -34,6 +35,7 @@ let page: PageId = "discover";
 let favorites: Array<Record<string, unknown>> = [];
 const failedPrefetchIds = new Set<string>();
 const browsing = new BrowsingSession(MAX_REFERENCE_BATCH);
+let galleryRequest = 0;
 /** Figure-type and domain filters; they persist across searches until cleared. */
 let facetFilter: FacetFilter = {};
 let editingTemplateId: string | undefined;
@@ -56,7 +58,7 @@ const tagUI = createCustomTagUI(document, api, async () => {
   } catch (error) { notify(`标签已保存，但刷新失败：${String(error)}`, true); }
 });
 async function refreshCustomTags() {
-  try { await tagUI.refresh(); } catch (error) { notify(String(error), true); }
+  try { await tagUI.refresh(); refreshFilterControls(); } catch (error) { notify(String(error), true); }
 }
 el("search-custom-tag").onchange = () => void run(search);
 el("library-custom-tag").onchange = () => void run(loadLibrary);
@@ -120,7 +122,7 @@ async function showPage(next: string) {
   if (page === "library") await loadLibrary();
   if (page === "favorites" || page === "discover") await loadFavorites();
   if (page === "settings" || page === "galleries" || page === "discover") await loadStatus();
-  if (page === "discover" && !browsing.current) await (input("search-query").value.trim() ? search() : loadGallery());
+  if (page === "discover" && !browsing.current) await search();
   if (page === "integrations") await loadIntegrations();
 }
 function favoriteFor(candidate: Candidate) {
@@ -190,12 +192,6 @@ function renderFavorites() {
 }
 input("favorites-query").addEventListener("input", renderFavorites);
 
-function setGallerySyncing(syncing: boolean) {
-  const hasCards = el("cards").childElementCount > 0;
-  el("gallery-loading").hidden = !syncing || hasCards;
-  if (syncing) el("empty").hidden = true;
-  else if (!browsing.current || browsing.current.candidates.length === 0) el("empty").hidden = false;
-}
 function refreshSelection() {
   el("selection-bar").hidden = browsing.selection.size === 0;
   el("selection-count").textContent = `已选择 ${browsing.selection.size} 张参考`;
@@ -344,13 +340,19 @@ function display(parsed: SearchResult) {
   facetFilter = appliedFilter(parsed);
   renderFacets({ document, container: el("facets"), result: parsed, onChange: applyFacetFilter });
   const scope = [facetFilter.domain ? facetLabel("domain", facetFilter.domain) : "", facetFilter.familyGroup ? facetLabel("familyGroup", facetFilter.familyGroup) : ""].filter(Boolean).join(" · ");
-  el("results-title").textContent = parsed.query ? `“${parsed.query}”的候选图片${scope ? `（${scope}）` : ""}` : scope || "图库";
+  el("results-title").textContent = parsed.query ? `“${parsed.query}”的搜索结果` : scope || "参考图";
   el("results-count").textContent = `${parsed.pagination.total} 个结果`;
+  refreshFilterControls();
+  const filtered = Boolean(parsed.query || scope || el<HTMLSelectElement>("search-provider").value || el<HTMLSelectElement>("search-custom-tag").value);
+  el("empty-heading").textContent = filtered ? "没有找到匹配的参考图" : "当前图库还没有参考图";
+  button("reset-gallery").hidden = !filtered;
+  button("empty-import").hidden = filtered;
+  el("gallery-error").hidden = true;
   const label = `第 ${parsed.pagination.pageIndex} / ${Math.max(1, Math.ceil(parsed.pagination.total / parsed.pagination.pageSize))} 页`;
   const prevDisabled = !browsing.previousPage;
   const nextDisabled = !parsed.pagination.nextCursor;
   document.querySelectorAll<HTMLElement>(".gallery-pagination").forEach((nav) => {
-    nav.hidden = parsed.pagination.total === 0;
+    nav.hidden = parsed.pagination.pageIndex <= 1 && !parsed.pagination.hasMore;
     const pageLabel = nav.querySelector(".page-label");
     const previous = nav.querySelector<HTMLButtonElement>(".page-previous");
     const next = nav.querySelector<HTMLButtonElement>(".page-next");
@@ -364,7 +366,7 @@ function display(parsed: SearchResult) {
     const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
     card?.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
   }
-  void run(() => refreshReferenceCards(parsed));
+  if (parsed.candidates.length) void run(() => refreshReferenceCards(parsed));
 }
 function displayResult(value: CallToolResult) {
   requireResult(value);
@@ -377,26 +379,55 @@ function galleryArgs() {
   const customTag = el<HTMLSelectElement>("search-custom-tag").value;
   return { limit: 12, thumbnailDelivery: "url", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
 }
+function refreshFilterControls() {
+  const query = input("search-query").value.trim();
+  const provider = el<HTMLSelectElement>("search-provider");
+  const tags = el<HTMLSelectElement>("search-custom-tag");
+  el("data-filter").hidden = !query;
+  el("custom-tag-filter").hidden = tags.options.length <= 1;
+  const labels = [provider.value && provider.selectedOptions[0]?.textContent, tags.value,
+    facetFilter.domain && facetLabel("domain", facetFilter.domain),
+    facetFilter.familyGroup && facetLabel("familyGroup", facetFilter.familyGroup),
+    query && input("search-data").value.trim()].filter(Boolean);
+  el("filter-summary").textContent = labels.length ? ` · ${labels.join("、")}` : "";
+  button("clear-filters").hidden = !labels.length;
+}
+function resetFilters() {
+  el<HTMLSelectElement>("search-provider").value = "";
+  el<HTMLSelectElement>("search-custom-tag").value = "";
+  input("search-data").value = "";
+  facetFilter = {};
+  refreshFilterControls();
+}
 function applyFacetFilter(filter: FacetFilter) {
   facetFilter = filter;
-  void run(async () => {
-    await search();
-    el("results-heading").scrollIntoView({ block: "nearest" });
-  });
-}
-async function loadGallery() {
-  input("search-query").value = "";
-  setGallerySyncing(true);
-  try { displayResult(await api("gallery", galleryArgs())); }
-  finally { if (!browsing.current) setGallerySyncing(false); }
+  void run(search);
 }
 async function search() {
+  const request = ++galleryRequest;
   const query = input("search-query").value.trim();
-  if (!query) return loadGallery();
-  setGallerySyncing(true);
+  refreshFilterControls();
+  el("gallery-error").hidden = true;
+  el("empty").hidden = true;
+  el("gallery-loading").hidden = el("cards").childElementCount > 0;
+  el("results-count").textContent = "正在查找…";
+  el("cards").setAttribute("aria-busy", "true");
   try {
-    displayResult(await api("gallery", { ...galleryArgs(), query, ...(input("search-data").value.trim() ? { dataProfile: input("search-data").value.trim() } : {}) }));
-  } finally { if (!browsing.current) setGallerySyncing(false); }
+    const response = await api("gallery", { ...galleryArgs(), ...(query && { query }),
+      ...(query && input("search-data").value.trim() && { dataProfile: input("search-data").value.trim() }) });
+    if (request === galleryRequest) displayResult(response);
+  } catch (error) {
+    if (request === galleryRequest) {
+      el("results-count").textContent = browsing.current?.candidates.length ? "仍显示上次结果" : "";
+      el("gallery-error-message").textContent = `图库未能加载：${formatUserNetworkError(error)}`;
+      el("gallery-error").hidden = false;
+    }
+  } finally {
+    if (request === galleryRequest) {
+      el("gallery-loading").hidden = true;
+      el("cards").setAttribute("aria-busy", "false");
+    }
+  }
 }
 async function exactPreview(resultSetId: string, candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
   view.confirmButton.disabled = true;
@@ -456,7 +487,7 @@ async function loadStatus(force = false) {
   try { await statusPromise; }
   finally { statusPromise = undefined; }
 }
-let networkRevision = "";
+const refreshProxySettings = mountProxySettings(document, api);
 async function refreshStatus() {
   const response = await call("figure_library_source_status");
   if (stopped) return;
@@ -473,27 +504,15 @@ async function refreshStatus() {
   el("connection-state").textContent = `本地服务 · ${String(state.version)}`;
   const sourceRows = listedSources(details(await call("figure_library_list_provider_sources")));
   renderSearchProviders(sourceRows);
-  const network = await api<Record<string, unknown>>("network-access");
-  networkRevision = String(network.revision ?? "");
-  input("use-system-proxy").checked = network.useSystemProxy === true;
-  input("https-proxy").value = String(network.httpsProxy || network.detectedProxy || "");
-  const source = String(network.source ?? "off");
-  el("network-access-summary").textContent = source === "off"
-    ? "当前未使用系统代理。"
-    : source === "saved"
-      ? `当前使用已保存的本机代理 ${String(network.activeProxy ?? "")}。`
-      : `当前来自系统设置或环境变量 ${String(network.activeProxy ?? "")}。`;
-  el("network-access-test").textContent = network.configurationError
-    ? `保存的代理地址无效：${String(network.configurationError)}。修正前联网操作会报错。`
-    : network.useSystemProxy === true && !network.activeProxy
-    ? "代理已启用，但没有可用的本地 HTTP 地址；联网操作会报错。"
-    : "已配置不代表连接可用。此用户、此机器上的独立 MCP 进程会在下一次联网操作读取设置；远端或容器进程需单独配置。";
+  await refreshProxySettings();
   const cache = await api<Record<string, unknown>>("preview-cache");
   const cacheStatus = await api<{ providers: Record<string, Record<string, unknown>> }>("gallery-cache/status");
   galleryCacheStatuses = cacheStatus.providers ?? {};
   el("preview-cache-directory").textContent = String(cache.directory ?? "");
   const cacheBytes = Number(cache.bytes ?? 0);
   const cacheCount = Number(cache.fileCount ?? 0);
+  button("clear-cache").hidden = cacheCount <= 0;
+  button("copy-cache-path").hidden = !cache.directory;
   cacheGalleries = records(cache.galleries);
   el("preview-cache-summary").textContent = cache.exists === true && cacheCount > 0
     ? `已缓存 ${cacheCount} 张图片 · ${formatBytes(cacheBytes)}`
@@ -899,21 +918,48 @@ async function importAsset() {
 }
 
 for (const control of document.querySelectorAll<HTMLButtonElement>("button[data-page]")) control.addEventListener("click", () => void run(() => showPage(control.dataset.page!)));
-form("search-form").addEventListener("submit", (event) => { event.preventDefault(); void run(search, form("search-form").querySelector("button")!); });
+form("search-form").addEventListener("submit", (event) => { event.preventDefault(); void run(search); });
+for (const field of [input("search-query"), input("search-data")]) field.addEventListener("input", refreshFilterControls);
+input("search-query").addEventListener("input", () => {
+  if (!input("search-query").value.trim() && (browsing.current?.query || el("cards").getAttribute("aria-busy") === "true")) void run(search);
+});
+button("clear-filters").onclick = () => { resetFilters(); void run(search); };
+button("reset-gallery").onclick = () => {
+  input("search-query").value = "";
+  resetFilters();
+  input("search-query").focus();
+  void run(search);
+};
+button("retry-gallery").onclick = () => void run(search);
+button("clear-selection").onclick = () => {
+  browsing.clearSelection();
+  if (browsing.current) {
+    display(browsing.current);
+    el("cards").querySelector<HTMLButtonElement>(".candidate-title")?.focus({ preventScroll: true });
+  }
+};
 el("discover-page").addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target.closest("button") : null;
   if (!(target instanceof HTMLButtonElement)) return;
   if (target.classList.contains("page-next")) {
     void run(async () => {
       const result = browsing.current;
-      if (!result?.pagination.nextCursor) return;
-      const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor });
-      if (!browsing.isShowing(result)) return;
-      displayResult(response);
-      el("results-heading").scrollIntoView({ block: "start" });
-    }, target);
+      if (!result?.pagination.nextCursor || el("cards").getAttribute("aria-busy") === "true") return;
+      const request = galleryRequest;
+      const nextButtons = [...document.querySelectorAll<HTMLButtonElement>(".page-next")];
+      nextButtons.forEach(control => { control.disabled = true; });
+      try {
+        const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor });
+        if (request !== galleryRequest || !browsing.isShowing(result)) return;
+        displayResult(response);
+        el("results-heading").scrollIntoView({ block: "start" });
+      } finally {
+        nextButtons.forEach(control => { control.disabled = !browsing.current?.pagination.nextCursor; });
+      }
+    });
   }
   if (target.classList.contains("page-previous")) {
+    if (el("cards").getAttribute("aria-busy") === "true") return;
     const previous = browsing.previousPage;
     if (previous) {
       display(previous);
@@ -921,10 +967,7 @@ el("discover-page").addEventListener("click", (event) => {
     }
   }
 });
-el<HTMLSelectElement>("search-provider").addEventListener("change", () => void run(async () => {
-  if (input("search-query").value.trim()) await search();
-  else await loadGallery();
-}));
+el<HTMLSelectElement>("search-provider").addEventListener("change", () => void run(search));
 form("binding-form").addEventListener("submit", (event) => { event.preventDefault(); void run(bindDirectories); });
 form("add-provider-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -967,26 +1010,6 @@ button("copy-mcp").onclick = () => void run(async () => {
   await navigator.clipboard.writeText(JSON.stringify(await api("connection"), null, 2));
   notify("已复制使用当前运行时的 MCP 配置。");
 }, button("copy-mcp"));
-async function saveProxy() {
-  const network = await api<Record<string, unknown>>("network-access", {
-    useSystemProxy: input("use-system-proxy").checked,
-    httpsProxy: input("https-proxy").value.trim(),
-    revision: networkRevision,
-  });
-  await loadStatus(true);
-  notify(network.useSystemProxy === true
-    ? `已启用系统代理${network.activeProxy ? `：${String(network.activeProxy)}` : "，但未检测到本机回环代理"}。`
-    : "已关闭系统代理，将直连 GitHub。");
-}
-button("save-proxy").onclick = () => void run(saveProxy, button("save-proxy"));
-button("test-proxy").onclick = () => void run(async () => {
-  const result = await api<Record<string, unknown>>("network-access/test", {});
-  el("network-access-test").textContent = `已配置：${result.configured === true ? "是" : "否"}；本地端口可达：${result.reachable === null ? "未测试" : result.reachable === true ? "是" : "否"}；GitHub 转发：${result.forwardingTested === true ? "通过" : "未通过"}。${result.forwardingTested === true ? "" : String(result.message ?? "")}`;
-}, button("test-proxy"));
-for (const control of [input("use-system-proxy"), input("https-proxy")]) {
-  control.addEventListener("input", () => { button("save-proxy").disabled = false; });
-  control.addEventListener("change", () => { button("save-proxy").disabled = false; });
-}
 button("notice-close").onclick = (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -1018,6 +1041,9 @@ button("clear-cache").onclick = () => void run(async () => {
   notify(`已清除 ${Number(cleared.removed ?? 0)} 张缓存图片。`);
 }, button("clear-cache"));
 button("shutdown").onclick = () => void run(async () => {
+  const { tasks } = await api<{ tasks: Array<{ state: string }> }>("gallery-cache/tasks");
+  if (tasks.some(task => task.state === "running") &&
+      !window.confirm("后台缓存尚未完成。现在退出会中断下载，仍要退出吗？")) return;
   stopped = true;
   try { await api("shutdown", {}); }
   catch (error) { stopped = false; throw error; }

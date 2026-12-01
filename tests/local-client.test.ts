@@ -89,7 +89,8 @@ test("local app HTML exposes dual gallery pagination without a browse-gallery bu
   assert.match(html, /id="pick-materialize-directory"/u);
   assert.match(html, /id="copy-selection"/u);
   assert.match(html, /复制绘图提示词/u);
-  assert.match(html, /参考包未缓存时会先下载固定版本再复制/u);
+  assert.match(html, /id="clear-selection"/u);
+  assert.match(html, /id="gallery-filters"/u);
   assert.doesNotMatch(html, /id="cache-selection"|缓存所选参考/u);
   assert.doesNotMatch(html, /selection-hint/u);
   assert.match(html, /class="local-toast"/u);

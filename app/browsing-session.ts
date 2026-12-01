@@ -15,6 +15,7 @@ export class BrowsingSession {
   get current() { return this.#current; }
   get previousPage() { return this.#current && this.#pages.get(this.#current.pagination.pageIndex - 1); }
   get selection(): ReadonlyMap<string, Candidate> { return this.#selection; }
+  clearSelection() { this.#selection.clear(); }
 
   /** Private thumbnail hydration may replace the page object without navigating. */
   isShowing(page: SearchResult) {
