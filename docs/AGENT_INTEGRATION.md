@@ -59,7 +59,7 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 
 - `search "火山图" --limit 3 --json` 适合宿主列出候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
 - `describe --ref-file "C:\SFL work\ref.json" --json` 在新的进程里按该引用读取同一精确版本。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
-- 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 含正常零结果，2 表示参数或引用格式错误，1 表示运行/来源等失败。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
+- 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 包括正常零结果；2 表示命令参数、UTF-8/JSON 或引用外层格式不合法，或两处 `providerId` 不一致；1 表示输入无法读取、来源不可用或 Provider 无法解析该精确身份（包括外层合法、但来源专属的 identity 内容损坏或过期）。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
 - 这条路径只解决**找条目、查元数据**；不启动本地 Web 服务，不提供持久会话，不接受跨进程的 `candidateId`、游标或预览凭证。看精确图片、确认、Plan/Apply 或发布仍走本地客户端或 MCP 的原有流程。不要把命令返回的结构化描述当作已看图。
 
 ## 3. 一个核心 Skill，多种加载方式

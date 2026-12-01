@@ -14,8 +14,10 @@ pagination, exact previews, and materialization without loading App HTML.
 them (the original 0.10.0 release lacks these commands). Run
 `scientific-figure-library search "QUERY" --limit 3 --json` to find metadata.
 Parse the successful JSON from stdout: a search has `candidates` (possibly
-empty); describe returns `item`. Exit 2 means bad arguments or reference
-format, exit 1 an operational failure. Read `error.code` and `error.message`
+empty); describe returns `item`. Exit 2 means bad arguments, UTF-8/JSON or
+ref envelope (including mismatched provider IDs). Exit 1 means input/source
+unavailable or the provider cannot resolve the exact identity, including
+malformed or stale provider-specific identity data. Read `error.code` and `error.message`
 from the JSON on stdout, not from stderr (extra diagnostics only); never
 treat failure as no matches. For a candidate you need to inspect, pass **only its complete `ref` object**
 (`providerId` and unchanged `exactSelector`) as UTF-8 JSON to

@@ -100,8 +100,11 @@ that exact asset and its `item.ref`. If the source or version is unavailable,
 report the failure; don't silently substitute another record with the same title.
 
 Exit **0** means success, including an empty `candidates` array. Exit **2**
-means invalid arguments or reference format; exit **1** means an operational
-failure (e.g. source/asset unavailable). On failure, read the single JSON
+means invalid command arguments, invalid UTF-8/JSON, an invalid reference
+envelope, or mismatched outer and selector provider IDs. Exit **1** means the
+input could not be read, a source is unavailable, or the provider could not
+resolve that exact identity (including malformed or stale provider-specific
+identity data inside an otherwise valid envelope). On failure, read the single JSON
 document on stdout: it has a `schema` and an `error` object with `code` and
 `message`. Stderr is only for additional diagnostics; keep it separate
 from stdout. These commands return metadata,
