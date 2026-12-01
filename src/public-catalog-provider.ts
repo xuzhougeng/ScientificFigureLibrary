@@ -32,7 +32,7 @@ import type {
   TemplateCandidate,
 } from "./types.ts";
 import { STRICT_SEMVER } from "./semver.ts";
-import { legacyValidationStateFromExecutionStatus } from "./versioned-library.ts";
+import { legacyValidationState } from "./validation-state.ts";
 
 export const COMMUNITY_PROVIDER_ID =
   "io.github.jarxunlai.scientific-figure-community" as const;
@@ -2164,7 +2164,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
         reviewStatus: "not_reviewed",
         codeStatus: "provided",
         executionStatus: "not_run",
-        validationState: legacyValidationStateFromExecutionStatus("not_run"),
+        validationState: legacyValidationState("not_run"),
         upstreamStatus: "published",
         license: `${entry.licenses.code}; ${entry.licenses.content}; ${entry.licenses.documentation}`,
         sourceUrl: rawArchiveUrl(entry.archive),

@@ -1,3 +1,4 @@
+import { legacyValidationState, type ValidationStateV1 } from "./validation-state.ts";
 import { canonicalJsonSha256, sha256 as sha256Hex } from "./digests.ts";
 import { CustomTagStore, customTagKey } from "./local/custom-tags.ts";
 import { FavoriteStore } from "./local/favorites.ts";
@@ -73,9 +74,8 @@ import type {
   ExactTemplateSelector,
   SearchRequest,
   TemplateCandidate,
-  ValidationStateSummaryV1,
 } from "./types.ts";
-import { legacyValidationStateFromExecutionStatus, VersionedTemplateLibrary } from "./versioned-library.ts";
+import { VersionedTemplateLibrary } from "./versioned-library.ts";
 import { VERSION } from "./version.ts";
 import { outcome, outcomeText, terminal } from "./tool-outcome.ts";
 import { defineGuidanceOperations } from "./guidance.ts";
@@ -181,18 +181,8 @@ function failed(prefix: string, error: unknown): CallToolResult {
   return terminal(outcome("failed", "operation_failed", `${prefix}: ${message}`));
 }
 
-function compatibilityValidationState(
-  executionStatus: TemplateCandidate["executionStatus"],
-): ValidationStateSummaryV1 {
-  return legacyValidationStateFromExecutionStatus(
-    executionStatus === "passed" || executionStatus === "failed"
-      ? executionStatus
-      : "not_run",
-  );
-}
-
 function candidateValidationState(candidate: TemplateCandidate) {
-  return candidate.validationState ?? compatibilityValidationState(candidate.executionStatus);
+  return candidate.validationState ?? legacyValidationState(candidate.executionStatus);
 }
 
 function sourcePackForProvider(providerId: string) {
@@ -232,7 +222,7 @@ function headlessPlotTaskItem(candidate: TemplateCandidate) {
   };
 }
 
-function validationStateText(state: ValidationStateSummaryV1) {
+function validationStateText(state: ValidationStateV1) {
   return [
     `plotExecution=${state.plotExecution.status} (scope=${state.plotExecution.scope})`,
     `upstreamWorkflow=${state.upstreamWorkflow.status} (scope=${

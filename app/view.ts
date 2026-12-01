@@ -1,7 +1,7 @@
 import { formatCatalogProse } from "../src/catalog-prose.ts";
 import { markdownPlainText, resolveFigureDescription } from "../src/figure-description.ts";
 import { renderMarkdown } from "./markdown.ts";
-import type { ValidationStateSummaryV1 } from "../src/types.ts";
+import { legacyValidationState, VALIDATION_STATE_SCHEMA, type ValidationStateV1 } from "../src/validation-state.ts";
 import type { Candidate, SearchResult } from "./search-result.ts";
 import { createIcon, setButtonContent, type SflIconName } from "./icons.ts";
 
@@ -115,28 +115,17 @@ function cardContext(candidate: Candidate) {
 
 function effectiveCandidateValidationState(
   candidate: Candidate,
-): ValidationStateSummaryV1 {
+): ValidationStateV1 {
   const value = candidate.validationState;
   if (
-    value?.schema === "figure-library.validation-state.v1" &&
+    value?.schema === VALIDATION_STATE_SCHEMA &&
     value.plotExecution &&
     value.upstreamWorkflow &&
     value.scientificValidation
   ) {
     return value;
   }
-  return {
-    schema: "figure-library.validation-state.v1",
-    plotExecution: {
-      status:
-        candidate.executionStatus === "passed" || candidate.executionStatus === "failed"
-          ? candidate.executionStatus
-          : "not_run",
-      scope: "unknown",
-    },
-    upstreamWorkflow: { status: "unknown" },
-    scientificValidation: { status: "not_assessed" },
-  };
+  return legacyValidationState(candidate.executionStatus);
 }
 
 function validationSummaryLines(candidate: Candidate) {

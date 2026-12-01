@@ -1,3 +1,4 @@
+import { legacyValidationState } from "./validation-state.ts";
 import { canonicalJsonSha256, sha256 } from "./digests.ts";
 import { sameNativeTarget } from "./native-target.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
@@ -46,7 +47,6 @@ import type {
 } from "./types.ts";
 import {
   effectiveValidationState,
-  legacyValidationStateFromExecutionStatus,
   type PublishedVersionedTemplateCandidate,
   type ReviewSnapshotV1,
   type TemplateContentV1,
@@ -595,7 +595,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
   async search(context: ProviderContext, request: SearchRequest) {
     return (await context.catalog.searchAll(request)).map((candidate) => ({
       ...candidate,
-      validationState: legacyValidationStateFromExecutionStatus("not_run"),
+      validationState: legacyValidationState("not_run"),
     }));
   }
 
@@ -638,7 +638,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
   async describe(context: ProviderContext, resolved: ResolvedProviderTemplate) {
     if (resolved.value.kind !== "figureya") throw new Error("invalid FigureYa resolution");
     const { module } = resolved.value;
-    const validationState = legacyValidationStateFromExecutionStatus("not_run");
+    const validationState = legacyValidationState("not_run");
     return {
       code: "figureya_module_described" as const,
       summary: `Loaded commit-pinned FigureYa metadata for ${module.moduleId}.`,
@@ -848,7 +848,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
       .filter((candidate) => !official?.isTombstoned(candidate.templateId))
       .map((candidate) => ({
         ...candidate,
-        validationState: legacyValidationStateFromExecutionStatus("not_run"),
+        validationState: legacyValidationState("not_run"),
       }));
   }
 
@@ -886,7 +886,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
   async describe(_context: ProviderContext, resolved: ResolvedProviderTemplate) {
     if (resolved.value.kind !== "module-catalog") throw new Error("invalid module Catalog resolution");
     const { module, catalog } = resolved.value;
-    const validationState = legacyValidationStateFromExecutionStatus("not_run");
+    const validationState = legacyValidationState("not_run");
     return {
       code: "module_catalog_described" as const,
       summary: `Loaded exact personal module ${module.moduleId} from its pinned source and archive commits.`,

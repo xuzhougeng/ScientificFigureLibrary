@@ -1,3 +1,5 @@
+import type { PlotExecutionStatus, ValidationStateV1 } from "./validation-state.ts";
+
 export interface CatalogFile {
   name: string;
   size: number;
@@ -311,45 +313,9 @@ export interface SearchRequest {
 export type AssetKind = "plot_template" | "visual_reference";
 export type ReviewStatus = "not_reviewed" | "draft" | "approved" | "archived";
 export type CodeStatus = "none" | "scaffold" | "provided" | "reviewed";
-export type ExecutionStatus = "not_run" | "passed" | "failed" | "unknown";
+export type ExecutionStatus = PlotExecutionStatus | "unknown";
 export type ImportAdapter = "direct" | "gallery" | "figure-transfer-package";
 export type IdentityMode = "stable-source" | "content-addressed";
-
-/**
- * Search-facing projection of the immutable Revision validation state. The
- * stored Revision uses canonical asset paths rather than caller asset ids.
- * This remains optional on TemplateCandidate so older providers and cached
- * search payloads can still be read and conservatively projected by clients.
- */
-export interface ValidationStateSummaryV1 {
-  schema: "figure-library.validation-state.v1";
-  plotExecution: {
-    status: "not_run" | "passed" | "failed";
-    scope: "synthetic_data" | "example_data" | "real_data" | "unknown";
-    evidenceAssetPaths?: string[];
-  };
-  upstreamWorkflow: {
-    status:
-      | "unknown"
-      | "not_run"
-      | "partial"
-      | "passed"
-      | "failed"
-      | "not_applicable";
-    scope?: string;
-    evidenceAssetPaths?: string[];
-  };
-  scientificValidation: {
-    status:
-      | "not_assessed"
-      | "limited"
-      | "validated"
-      | "rejected"
-      | "not_applicable";
-    decisionSource?: "user" | "external_review";
-    assessmentAssetPath?: string;
-  };
-}
 
 export type CanonicalPreviewDecisionSummary =
   | {
@@ -445,7 +411,8 @@ export interface TemplateCandidate {
   publisherExecutionScope?: "synthetic_data" | "example_data" | "real_data" | "unknown";
   publisherEvidence?: string[];
   codeExecutedBySflClient?: false;
-  validationState?: ValidationStateSummaryV1;
+  /** Older providers omit validation state and expose only the legacy plot status. */
+  validationState?: ValidationStateV1;
   canonicalPreviewDecision?: CanonicalPreviewDecisionSummary;
   upstreamStatus?: "published" | "available" | "unavailable" | "unknown";
   license: string;

@@ -1,3 +1,4 @@
+import { legacyValidationState, VALIDATION_STATE_SCHEMA } from "../src/validation-state.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -7,10 +8,9 @@ import test from "node:test";
 import { canonicalJson } from "../src/canonical-json.ts";
 import { ensureLibraryRootMarker } from "../src/library-runtime.ts";
 import {
-  VALIDATION_STATE_SCHEMA,
   VersionedTemplateLibrary,
   effectiveValidationState,
-  legacyValidationStateFromExecutionStatus,
+  type StoredRevisionAsset,
   type VersionedTemplateCandidate,
 } from "../src/versioned-library.ts";
 
@@ -610,8 +610,36 @@ test("validationState records scoped execution truth and enforces compatibility 
   }
 });
 
+test("legacy candidate status alone never asserts evidence, workflow or science", () => {
+  for (const [status, expected] of [["failed", "failed"], ["unknown", "not_run"], [undefined, "not_run"]] as const) {
+    assert.deepEqual(legacyValidationState(status), {
+      schema: "figure-library.validation-state.v1",
+      plotExecution: { status: expected, scope: "unknown" },
+      upstreamWorkflow: { status: "unknown" },
+      scientificValidation: { status: "not_assessed" },
+    });
+  }
+});
+
+test("stored legacy evidence paths remain validated, deduplicated and sorted; current state is cloned", () => {
+  const asset = (logicalPath: string, role: StoredRevisionAsset["role"] = "evidence"): StoredRevisionAsset => ({
+    logicalPath, file: "assets/" + logicalPath, role, mediaType: "text/plain", bytes: 1, sha256: "e".repeat(64),
+  });
+  const content = { executionStatus: "passed" as const,
+    assets: [asset("evidence/b"), asset("code/plot.R", "code"), asset("evidence/a"), asset("evidence/b")] };
+  const projected = effectiveValidationState(content);
+  assert.deepEqual(projected.plotExecution.evidenceAssetPaths, ["evidence/a", "evidence/b"]);
+  assert.throws(() => effectiveValidationState({ ...content, assets: [asset("evidence/../bad")] }), /unsafe revision asset path/u);
+  assert.throws(() => effectiveValidationState({ ...content, executionStatus: "unknown" as never }), /invalid legacy executionStatus/u);
+  const current = { ...projected, upstreamWorkflow: { status: "partial" as const, scope: "documented segment", evidenceAssetPaths: ["evidence/b"] } };
+  const returned = effectiveValidationState({ ...content, validationState: current });
+  assert.deepEqual(returned, current);
+  returned.upstreamWorkflow.evidenceAssetPaths?.push("extra");
+  assert.deepEqual(current.upstreamWorkflow.evidenceAssetPaths, ["evidence/b"]);
+});
+
 test("legacy execution projection remains conservative without mutating old content", async () => {
-  assert.deepEqual(legacyValidationStateFromExecutionStatus("passed"), {
+  assert.deepEqual(legacyValidationState("passed"), {
     schema: VALIDATION_STATE_SCHEMA,
     plotExecution: { status: "passed", scope: "unknown" },
     upstreamWorkflow: { status: "unknown" },
