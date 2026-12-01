@@ -33,6 +33,7 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
       sha: ${{ steps.check.outputs.sha }}
+      publish_npm: ${{ steps.check.outputs.publish_npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         env:
@@ -211,6 +212,7 @@ jobs:
             --input release-meta/github-release-update.json
           echo "Published https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
       - name: Publish the verified tarball to npm
+        if: ${{ needs.validate.outputs.publish_npm == 'true' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_PACKAGE: scientific-figure-library

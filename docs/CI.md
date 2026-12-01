@@ -82,9 +82,11 @@ main 推送和合并队列检查不会因此额外打包。四个测试矩阵全
 | Check tag and release notes | 标签与 `package.json` 版本一致；notes 可解析；`previous_tag` 是已有 git 标签 |
 | Package host plugins and npm tarball | `npm run package:plugins` 与 `npm run package:npm`，含 Wisp 更新 feed |
 | Package local clients | 复用本地客户端工作流，按标签提交打包五个平台的内置 Node / `no-node` 安装包 |
-| Upload GitHub Release | 清单必须正好 31 个文件（15 个安装包/插件/npm + 15 个 `.sha256` + `scientific-figure-library-wisp-update.json`），用 UTF-8 JSON 写双语说明并上传；若仓库配置了 `NPM_TOKEN`，再把已校验 tarball 发到 npm |
+| Upload GitHub Release | 自 v0.9.3 起清单必须正好 33 个文件（10 个平台包 + 1 个 Windows 安装器 + 4 个插件 ZIP + 1 个 npm tarball，以及这 16 个文件的 `.sha256` 和 Wisp 更新清单），用 UTF-8 JSON 写双语说明并上传；仅在标签校验明确输出 `publish_npm=true` 且配置了 `NPM_TOKEN` 时，才向 npm 注册表发布 |
 
 缺 notes、缺 Wisp feed、SHA-256 对不上、或目录里多出/缺少文件时，发布作业失败，不会把不完整的资源标成正式版。已有同名 Release 时覆盖资源和说明，便于重跑。说明正文由脚本生成下载表和来源信息，changelog 仍来自人工撰写的 notes，避免只列出本地客户端。
+
+只发布到 GitHub 时，在该标签的 release notes front matter 写 `publish_npm: false`（YAML 布尔值，不加引号）。这只跳过 npm 注册表步骤；GitHub tarball、校验及其余资产不变。当前校验器对省略字段的 notes 默认输出 `true`，非法值会在打包前报错。用新工作流手动重跑旧标签时，若标签内旧校验脚本无此输出，npm 步骤不会运行。
 
 本地 `npm run package:*` 仍只写入 `release/`，不会上传。重新发布已有标签可在 Actions 里手动运行 **GitHub Release** 并填写该标签。打包 smoke 不能代替真实宿主或桌面端验收。
 

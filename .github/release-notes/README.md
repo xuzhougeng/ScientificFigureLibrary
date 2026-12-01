@@ -8,7 +8,7 @@ Stable GitHub Releases (`vX.Y.Z`) must match the [v0.8.0](https://github.com/xuz
 
 1. `npm run version:set -- <x.y.z>`
 2. Copy [TEMPLATE.md](TEMPLATE.md) to `v<x.y.z>.md`
-3. Set `previous_tag` to the previous stable tag
+3. Set `previous_tag` to the previous stable tag. For a **GitHub-only** release, set `publish_npm: false` in the front matter. Omitted or explicitly `true` retains the usual npm step when `NPM_TOKEN` is configured. Use a YAML boolean, not a quoted string. The verified npm tarball is still attached to GitHub in both modes.
 4. Write `summary_en` / `summary_zh` for the **whole** tag range, not only local clients
 5. Fill `## Changes since <previous_tag>` and `## 相对 <previous_tag> 的变化`
 6. Commit those files on `main`, then push the tag. The release workflow waits for `SFL / CI required` on that commit:
