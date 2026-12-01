@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, scoreSearchableTemplate } from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, scoreSearchableTemplate } from "./search-ranking.ts";
 import { LOCAL_LIBRARY_PROVIDER_ID } from "./providers.ts";
 import {
   assetFingerprints,

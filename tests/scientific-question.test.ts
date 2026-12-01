@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSearchIntent, scoreSearchableTemplate } from "../src/catalog.ts";
+import { buildSearchIntent, scoreSearchableTemplate } from "../src/search-ranking.ts";
 
 test("scientificQuestion is optional and participates in search ranking", () => {
   const intent = buildSearchIntent({ query: "被激活或抑制" });

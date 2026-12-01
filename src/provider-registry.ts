@@ -7,13 +7,7 @@ import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { ModuleCatalogIndex } from "./module-catalog.ts";
 import type { OfficialOpenFigureRuntime } from "./open-figure-official-source.ts";
-import {
-  buildSearchIntent,
-  compareSearchHits,
-  keepSearchHit,
-  normalizeSearchText,
-  scoreSearchableTemplate,
-} from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {

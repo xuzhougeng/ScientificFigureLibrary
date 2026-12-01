@@ -3,13 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
 import { PNG } from "pngjs";
-import {
-  buildSearchIntent,
-  compareSearchHits,
-  keepSearchHit,
-  normalizeSearchText,
-  scoreSearchableTemplate,
-} from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import {
   canonicalJson,
   compareCanonicalStrings,

@@ -6,10 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import {
-  buildSearchIntent,
-  CatalogIndex,
-} from "./catalog.ts";
+import { CatalogIndex } from "./catalog.ts";
+import { buildSearchIntent } from "./search-ranking.ts";
 import { defineBundleOperations } from "./bundle-tools.ts";
 import { inspectLibraryWriteLock } from "./cross-runtime-lock.ts";
 import {

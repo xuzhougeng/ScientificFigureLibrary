@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSearchIntent, CatalogIndex, normalizeSearchText, scoreSearchableTemplate } from "../src/catalog.ts";
+import { CatalogIndex } from "../src/catalog.ts";
+import { buildSearchIntent, normalizeSearchText, scoreSearchableTemplate } from "../src/search-ranking.ts";
 import { ModuleCatalogIndex } from "../src/module-catalog.ts";
 import { correctSearchTypos, SEARCH_CONCEPTS } from "../src/search-vocabulary.ts";
 import { DOMAIN_IDS } from "../src/domains.ts";

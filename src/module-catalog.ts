@@ -6,7 +6,7 @@ import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { assertMcpImageBytes } from "./image-validation.ts";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import {
   assertProviderId,
   moduleArchiveExactSelector,
