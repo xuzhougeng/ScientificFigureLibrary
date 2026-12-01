@@ -561,17 +561,50 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     @State private var application = ""
     @State private var dataProfile = ""
     @State private var license = "仅供本地参考"
-    @State private var language = "R"
+    @State private var language = ""
+    @State private var suggestedTitle = false
     @State private var image: URL?
     @State private var code: URL?
     @State private var confirmed = false
     var body: some View {
         Form {
             SwiftUI.Section("图片与代码") {
-                TextField("名称", text: $title)
-                HStack { Text("参考图片"); Spacer(); Text(image?.lastPathComponent ?? "未选择").foregroundStyle(.secondary); Button("选择图片") { image = model.chooseFile(["png", "jpg", "jpeg", "webp"]) } }
-                HStack { Text("对应代码（可选）"); Spacer(); Text(code?.lastPathComponent ?? "未选择").foregroundStyle(.secondary); Button("选择代码") { code = model.chooseFile(["R", "r", "py", "txt"]) }; if code != nil { Button("移除") { code = nil } } }
-                Picker("代码语言", selection: $language) { Text("R").tag("R"); Text("Python").tag("Python") }
+                TextField("名称", text: Binding(get: { title }, set: { title = $0; suggestedTitle = false }))
+                HStack {
+                    Text("参考图片"); Spacer()
+                    Text(image?.lastPathComponent ?? "未选择").foregroundStyle(.secondary)
+                    Button("选择图片") {
+                        guard let picked = model.chooseFile(["png", "jpg", "jpeg", "webp"]) else { return }
+                        image = picked
+                        if suggestedTitle || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            title = picked.deletingPathExtension().lastPathComponent
+                            suggestedTitle = true
+                        }
+                        confirmed = false
+                    }
+                }
+                HStack {
+                    Text("对应代码（可选）"); Spacer()
+                    Text(code?.lastPathComponent ?? "未选择").foregroundStyle(.secondary)
+                    Button("选择代码") {
+                        guard let picked = model.chooseFile(["R", "r", "py", "txt"]) else { return }
+                        code = picked
+                        switch picked.pathExtension.lowercased() {
+                        case "r": language = "R"
+                        case "py": language = "Python"
+                        default: language = ""
+                        }
+                        confirmed = false
+                    }
+                    if code != nil {
+                        Button("移除代码") { code = nil; language = ""; confirmed = false }
+                    }
+                }
+                if code != nil {
+                    Picker("代码语言", selection: $language) {
+                        Text("未指定").tag(""); Text("R").tag("R"); Text("Python").tag("Python")
+                    }
+                }
                 TextField("许可与使用范围", text: $license)
             }
             SwiftUI.Section("说明") {
@@ -581,9 +614,9 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
             }
             SwiftUI.Section {
                 Toggle("确认这是一份完整的图片资产；附带代码由我提供，并确认与图片关联。执行与科学验证均记为未验证。", isOn: $confirmed)
-                Button("预览导入计划") { guard let image = image else { return }; model.perform { try await model.importAsset(title: title, description: description, application: application, dataProfile: dataProfile, license: license, language: language, image: image, code: code) } }.buttonStyle(.borderedProminent).disabled(model.busy || !confirmed || title.isEmpty || application.isEmpty || image == nil || license.isEmpty)
+                Button("预览导入计划") { guard confirmed, let image = image else { return }; model.perform { try await model.importAsset(title: title, description: description, application: application, dataProfile: dataProfile, license: license, language: language, image: image, code: code) } }.buttonStyle(.borderedProminent).disabled(model.busy || !confirmed || title.isEmpty || application.isEmpty || image == nil || license.isEmpty)
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).disabled(model.busy)
     }
 }
 

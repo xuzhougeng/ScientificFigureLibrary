@@ -367,13 +367,18 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
         let imagePath = try await backend.upload(image)
         let codePath = try await code.asyncMap { try await self.backend.upload($0) }
         var arguments: [String: JSON] = [
-            "mode": text("create"), "title": text(title), "description": text(description), "application": text(application), "dataProfile": text(dataProfile), "license": text(license), "language": text(language),
+            "mode": text("create"), "title": text(title), "description": text(description), "application": text(application), "dataProfile": text(dataProfile), "license": text(license),
             "assetKind": text(codePath == nil ? "visual_reference" : "plot_template"), "codeStatus": text(codePath == nil ? "none" : "scaffold"), "executionStatus": text("not_run"),
             "visualAssets": .array([object(["assetId": text("reference"), "sourcePath": text(imagePath), "visualRole": text("source_reference")])]),
             "confirmations": object(["createOrUpdate": .bool(true), "figureUnitBoundary": .bool(true), "multiImageGrouping": .bool(true), "primaryPreview": .bool(true), "assetKind": .bool(true), "canonicalImplementation": .bool(true), "codeRelationships": .bool(true), "codeOrigin": .bool(true), "executionClaim": .bool(true), "duplicateDecision": text("create_new")])
         ]
         if let codePath = codePath {
-            arguments["codeAssets"] = .array([object(["assetId": text("code"), "sourcePath": text(codePath), "codeOrigin": text("user_supplied"), "language": text(language)])])
+            var asset = ["assetId": text("code"), "sourcePath": text(codePath), "codeOrigin": text("user_supplied")]
+            if !language.isEmpty {
+                arguments["language"] = text(language)
+                asset["language"] = text(language)
+            }
+            arguments["codeAssets"] = .array([object(asset)])
             arguments["canonicalCodeAssetId"] = text("code")
             arguments["figureCodeLinks"] = .array([object(["visualAssetId": text("reference"), "codeAssetIds": .array([text("code")]), "relationship": text("user_supplied_pair"), "confirmedBy": text("user"), "evidence": text("用户在本地客户端提供图片与代码并明确确认关联。")])])
         }
