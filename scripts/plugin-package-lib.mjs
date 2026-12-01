@@ -23,6 +23,11 @@ import {
 import { PERSONAL_MODULE_PROVIDER_ID } from "../src/providers.ts";
 
 export const root = path.resolve(import.meta.dirname, "..");
+const HOST_ROOT_VARIABLE = Object.freeze({
+  wisp: "${WISP_PLUGIN_ROOT}", codex: null, claude: "${CLAUDE_PLUGIN_ROOT}", cursor: "${PLUGIN_ROOT}",
+});
+export const ZIP_PLUGIN_HOSTS = Object.freeze(Object.keys(HOST_ROOT_VARIABLE));
+export const pluginZipName = (host, version) => `scientific-figure-library-${host}-${version}.zip`;
 const execFile = promisify(execFileCallback);
 /** Gallery previews and thumbnails; brand assets stay packaged. */
 export const PLUGIN_GALLERY_IMAGE = /^assets\/(?!brand\/).*\.(?:png|jpe?g|webp|gif)$/iu;
@@ -321,21 +326,14 @@ export async function publishVerifiedZip(candidate, extraArtifacts = new Map()) 
     throw new Error("extra artifacts must not replace the verified ZIP or checksum");
   }
   const stagingDirectory = process.env.SFL_RELEASE_STAGING_DIR;
-  const publish = stagingDirectory
-    ? publishArtifactsToDirectory(stagingDirectory, new Map([
-        [candidate.baseName, candidate.zip],
-        [checksumName, strToU8(`${candidate.sha256}  ${candidate.baseName}\n`)],
-        ...extraArtifacts,
-      ]))
-    : publishReleaseArtifacts(root, new Map([
-        [candidate.baseName, candidate.zip],
-        [checksumName, strToU8(`${candidate.sha256}  ${candidate.baseName}\n`)],
-        ...extraArtifacts,
-      ]));
-  await publish;
-  const releaseDirectory = stagingDirectory
-    ? path.resolve(stagingDirectory)
-    : path.join(root, "release");
+  const artifacts = new Map([
+    [candidate.baseName, candidate.zip],
+    [checksumName, strToU8(`${candidate.sha256}  ${candidate.baseName}\n`)],
+    ...extraArtifacts,
+  ]);
+  const releaseDirectory = stagingDirectory ? path.resolve(stagingDirectory) : path.join(root, "release");
+  if (stagingDirectory) await publishArtifactsToDirectory(releaseDirectory, artifacts);
+  else await publishReleaseArtifacts(root, artifacts);
   candidate.outputPath = path.join(releaseDirectory, candidate.baseName);
   /* The bytes were audited before this point; now verify the filesystem
    * transaction that will either be the final release or an all-host staging
@@ -373,56 +371,38 @@ async function readInstalledJson(pluginRoot, relative) {
   return JSON.parse(await fs.readFile(path.resolve(pluginRoot, relative), "utf8"));
 }
 
-async function resolveInstalledMcpServer(host, pluginRoot, foreignProjectDirectory) {
-  if (host === "codex") {
-    const manifest = await readInstalledJson(pluginRoot, ".codex-plugin/plugin.json");
-    const config = await readInstalledJson(pluginRoot, manifest.mcpServers);
-    const server = config.mcpServers?.["figure-library"];
-    return {
-      ...server,
-      cwd: path.resolve(pluginRoot, server.cwd),
-      observedTaskCwd: foreignProjectDirectory,
-    };
+/** Read the *extracted* manifest and verify the actual command before launching
+ * it. These host formats are distinct published contracts, not interchangeable. */
+export async function resolveInstalledMcpServer(host, pluginRoot, foreignProjectDirectory, version) {
+  if (!Object.hasOwn(HOST_ROOT_VARIABLE, host)) throw new Error(`unsupported plugin smoke host: ${host}`);
+  const manifest = await readInstalledJson(pluginRoot, `.${host}-plugin/plugin.json`);
+  if ((host === "wisp" ? manifest.id : manifest.name) !== "figure-library" || manifest.version !== version) {
+    throw new Error(`packaged ${host} manifest identity/version is inconsistent`);
   }
-  if (host === "claude") {
-    const manifest = await readInstalledJson(pluginRoot, ".claude-plugin/plugin.json");
-    const config = await readInstalledJson(pluginRoot, manifest.mcpServers);
-    const server = config["figure-library"];
-    return {
-      ...server,
-      args: server.args.map((argument) =>
-        replacePluginRoot(argument, "${CLAUDE_PLUGIN_ROOT}", pluginRoot),
-      ),
-      cwd: foreignProjectDirectory,
-      observedTaskCwd: foreignProjectDirectory,
-    };
-  }
+  let server;
   if (host === "wisp") {
-    const manifest = await readInstalledJson(pluginRoot, ".wisp-plugin/plugin.json");
-    const server = manifest.mcp_servers?.find((candidate) => candidate.id === "figure-library");
-    return {
-      ...server,
-      args: server.args.map((argument) =>
-        replacePluginRoot(argument, "${WISP_PLUGIN_ROOT}", pluginRoot),
-      ),
-      cwd: foreignProjectDirectory,
-      observedTaskCwd: foreignProjectDirectory,
-    };
+    server = manifest.mcp_servers?.find((entry) => entry.id === "figure-library");
+  } else {
+    const relative = `.${host}-plugin/mcp.json`;
+    if (manifest.mcpServers !== "./" + relative) throw new Error(`packaged ${host} manifest MCP path is inconsistent`);
+    const config = await readInstalledJson(pluginRoot, relative);
+    if (host === "cursor" && JSON.stringify(await readInstalledJson(pluginRoot, "mcp.json")) !== JSON.stringify(config)) {
+      throw new Error("packaged Cursor root and nested MCP configs differ");
+    }
+    server = host === "claude" ? config["figure-library"] : config.mcpServers?.["figure-library"];
   }
-  if (host === "cursor") {
-    const manifest = await readInstalledJson(pluginRoot, ".cursor-plugin/plugin.json");
-    const config = await readInstalledJson(pluginRoot, manifest.mcpServers);
-    const server = config.mcpServers?.["figure-library"];
-    return {
-      ...server,
-      args: server.args.map((argument) =>
-        replacePluginRoot(argument, "${PLUGIN_ROOT}", pluginRoot),
-      ),
-      cwd: foreignProjectDirectory,
-      observedTaskCwd: foreignProjectDirectory,
-    };
+  const variable = HOST_ROOT_VARIABLE[host];
+  const entrypoint = variable ? variable + "/dist/index.js" : "dist/index.js";
+  if (server?.command !== "node" || JSON.stringify(server.args) !== JSON.stringify([entrypoint]) ||
+      (host === "cursor" && server.type !== "stdio") || (host === "codex" && server.cwd !== ".")) {
+    throw new Error(`packaged ${host} MCP config does not launch the plugin entrypoint`);
   }
-  throw new Error(`unsupported plugin smoke host: ${host}`);
+  return {
+    ...server,
+    args: variable ? server.args.map(arg => replacePluginRoot(arg, variable, pluginRoot)) : server.args,
+    cwd: host === "codex" ? path.resolve(pluginRoot, server.cwd) : foreignProjectDirectory,
+    observedTaskCwd: foreignProjectDirectory,
+  };
 }
 
 function withTimeout(promise, milliseconds, label) {
@@ -456,7 +436,7 @@ export async function smokePackagedPlugin({ host, unpacked, version }) {
   let stderr = "";
   try {
     await extractArchive(unpacked, pluginRoot);
-    const server = await resolveInstalledMcpServer(host, pluginRoot, foreignProjectDirectory);
+    const server = await resolveInstalledMcpServer(host, pluginRoot, foreignProjectDirectory, version);
     if (server.command !== "node" || !Array.isArray(server.args) || !server.args.length) {
       throw new Error(`${host} MCP server command/args are incomplete`);
     }
