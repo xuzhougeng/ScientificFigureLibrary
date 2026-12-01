@@ -38,9 +38,38 @@ struct PendingPlan: Identifiable {
     let arguments: [String: JSON]
     var after: (() async throws -> Void)? = nil
 }
+
+// A detail owns its result scope. An exact favorite is a separate server result,
+// not a replacement for the gallery's query, checked rows or cached pages.
+struct CandidateDetailPage: Identifiable {
+    private(set) var id = UUID()
+    let resultSetId: String
+    let candidates: [JSON]
+    let thumbnails: JSON
+    private(set) var index: Int
+    var candidate: JSON { candidates[index] }
+
+    init?(result: JSON, thumbnails: JSON, candidateId: JSON) {
+        let rows = result["candidates"].array
+        guard !result["resultSetId"].string.isEmpty, !candidateId.string.isEmpty,
+              let start = rows.firstIndex(where: { $0["candidateId"] == candidateId }) else { return nil }
+        self.resultSetId = result["resultSetId"].string
+        self.candidates = rows
+        self.thumbnails = thumbnails
+        self.index = start
+    }
+    func neighbor(_ offset: Int) -> Self? {
+        let target = index + offset
+        guard candidates.indices.contains(target), target != index else { return nil }
+        var next = self
+        next.index = target
+        next.id = UUID()
+        return next
+    }
+}
 enum Sheet: Identifiable {
-    case candidate(JSON, UUID), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
-    var id: String { switch self { case .candidate(_, let presentation): return presentation.uuidString; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
+    case candidate(CandidateDetailPage), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
+    var id: String { switch self { case .candidate(let page): return page.id.uuidString; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
 }
 
 // Draft input is not the saved binding. In particular a status refresh must not erase an edit.
@@ -284,8 +313,8 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
     func previousPage() {
         if let previous = pages[result["pageIndex"].int - 1] { result = previous.0; thumbnails = previous.1 }
     }
-    func thumbnail(_ candidate: JSON) -> NSImage? {
-        let value = thumbnails[candidate["candidateId"].string]["previewDataUrl"].string
+    func thumbnail(_ candidate: JSON, from scopedThumbnails: JSON? = nil) -> NSImage? {
+        let value = (scopedThumbnails ?? thumbnails)[candidate["candidateId"].string]["previewDataUrl"].string
         guard let payload = value.split(separator: ",", maxSplits: 1).last, let data = Data(base64Encoded: String(payload)) else { return nil }
         return NSImage(data: data)
     }
@@ -293,18 +322,29 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
     func favorite(_ candidate: JSON) -> JSON? {
         favorites.first { $0["exactSelector"] == candidate["exactSelector"] }
     }
-    func toggleFavorite(_ candidate: JSON) async throws {
+    func toggleFavorite(_ candidate: JSON, resultSetId: String) async throws {
         let arguments: [String: JSON]
         if let existing = favorite(candidate) { arguments = ["action": text("remove"), "id": existing["id"]] }
-        else { arguments = ["action": text("add"), "resultSetId": result["resultSetId"], "candidateId": candidate["candidateId"]] }
+        else { arguments = ["action": text("add"), "resultSetId": text(resultSetId), "candidateId": candidate["candidateId"]] }
         favorites = try await backend.request("favorites", object(arguments))["items"].array
     }
     func removeFavorite(_ entry: JSON) async throws {
         favorites = try await backend.request("favorites", object(["action": text("remove"), "id": entry["id"]]))["items"].array
     }
     func openFavorite(_ entry: JSON) async throws {
-        try display(await backend.request("favorites", object(["action": text("open"), "id": entry["id"]])))
-        if let candidate = result["candidates"].array.first { sheet = .candidate(candidate, UUID()) }
+        let response = try await backend.request("favorites", object(["action": text("open"), "id": entry["id"]]))
+        let favoriteResult = try backend.check(response)
+        guard let row = favoriteResult["candidates"].array.first(where: { $0["exactSelector"] == entry["exactSelector"] }),
+              let detail = CandidateDetailPage(result: favoriteResult, thumbnails: response["_meta"]["candidatePreviews"], candidateId: row["candidateId"]) else {
+            throw LocalError(message: "暂时无法打开收藏的精确版本，已保留原搜索结果。")
+        }
+        guard section == .favorites else { return }
+        sheet = .candidate(detail)
+    }
+    func openGalleryCandidate(_ candidate: JSON) {
+        if let page = CandidateDetailPage(result: result, thumbnails: thumbnails, candidateId: candidate["candidateId"]) {
+            sheet = .candidate(page)
+        }
     }
     func loadLibrary() async throws { try? await refreshCustomTags(); library = try backend.check(await backend.request("library"))["items"].array }
     func inspect(_ templateID: String) async throws { sheet = .library(try await backend.call("figure_library_review_open", ["templateId": text(templateID)])) }

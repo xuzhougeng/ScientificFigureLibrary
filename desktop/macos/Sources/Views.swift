@@ -58,7 +58,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .candidate(let value, let presentation): CandidateView(model: model, candidate: value, presentation: presentation)
+            case .candidate(let detail): CandidateView(model: model, detail: detail).id(detail.id)
             case .library(let value): LibraryDetailView(model: model, detail: value)
             case .plan(let value): PlanView(model: model, plan: value)
             case .galleryCache(let plan): GalleryCacheView(model: model, plan: plan)
@@ -73,9 +73,10 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 @MainActor struct FavoriteButton: View {
     @ObservedObject var model: LibraryModel
     let candidate: JSON
+    let resultSetId: String
     var active: Bool { model.favorite(candidate) != nil }
     var body: some View {
-        Button { model.perform { try await model.toggleFavorite(candidate) } } label: {
+        Button { model.perform { try await model.toggleFavorite(candidate, resultSetId: resultSetId) } } label: {
             Image(systemName: active ? "star.fill" : "star").foregroundStyle(active ? Color.orange : Color.secondary)
         }
         .help(active ? "取消收藏" : "收藏模板")
@@ -185,7 +186,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                         let selected = model.selectedReferences[candidate["candidateId"].string] != nil
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 10) {
-                                Button { model.sheet = .candidate(candidate, UUID()) } label: {
+                                Button { model.openGalleryCandidate(candidate) } label: {
                                     Group { if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity).frame(height: 170).background(Color.white)
                                 }.buttonStyle(.plain).help("查看详情")
                                 VStack(alignment: .leading, spacing: 10) {
@@ -210,7 +211,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                             .contextMenu { Button("复制精确引用") { copyText(object(["title": candidate["title"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]]).pretty) } }
                             CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
                             HStack {
-                                FavoriteButton(model: model, candidate: candidate)
+                                FavoriteButton(model: model, candidate: candidate, resultSetId: model.result["resultSetId"].string)
                                 Spacer()
                                 let status = model.referenceStates[candidate["candidateId"].string] ?? .null
                                 ReferenceStateIcons(status: status, candidate: candidate)
@@ -322,10 +323,28 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     }
 }
 
+func candidateMatchEvidence(_ candidate: JSON) -> String? {
+    let evidence = candidate["matchEvidence"]
+    switch evidence["kind"].string {
+    case "literal":
+        let labels = ["templateId": "标识", "title": "标题", "titleEn": "英文标题", "tags": "标签", "description": "说明",
+                      "scientificQuestion": "科学问题", "application": "应用场景", "dataProfile": "数据需求",
+                      "inputFiles": "输入文件", "codeFiles": "代码文件", "packages": "依赖包", "visualProfile": "视觉特征"]
+        guard let label = labels[evidence["field"].string], case let .string(excerpt) = evidence["text"],
+              !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "\(label)原文：\(excerpt)"
+    case "inferred":
+        guard case let .string(reason) = evidence["reason"], !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "推断：\(reason)"
+    default: return nil
+    }
+}
+
 @MainActor struct CandidateView: View {
     @ObservedObject var model: LibraryModel
-    let candidate: JSON
-    let presentation: UUID
+    let detail: CandidateDetailPage
+    var candidate: JSON { detail.candidate }
+    @State private var referenceStatus: JSON = .null
     @State private var preview: JSON?
     @State private var bytes: Data?
     @State private var exactImage: NSImage?
@@ -343,17 +362,17 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(candidate["title"].string).font(.title2).bold()
-                FavoriteButton(model: model, candidate: candidate)
+                FavoriteButton(model: model, candidate: candidate, resultSetId: detail.resultSetId)
                 Spacer()
-                ReferenceStateIcons(status: model.referenceStates[candidate["candidateId"].string] ?? .null, candidate: candidate)
+                ReferenceStateIcons(status: referenceStatus, candidate: candidate)
                 Button {
                     model.pendingCopyAfterCache = []
-                    model.sheet = .references([candidate], model.result["resultSetId"].string)
+                    model.sheet = .references([candidate], detail.resultSetId)
                 } label: { Image(systemName: "arrow.down.to.line") }.help("下载代码").accessibilityLabel("下载代码").disabled(model.busy || !candidate["materializable"].bool)
-                Button { model.perform { try await model.copyOrCache([candidate], resultSetId: model.result["resultSetId"].string) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
+                Button { model.perform { try await model.copyOrCache([candidate], resultSetId: detail.resultSetId) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
                 Button {
                     guard let preview = preview, let bytes = bytes, displayed else { return }
-                    model.perform { try await model.materialize(candidate, presentation: presentation, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
+                    model.perform { try await model.materialize(candidate, presentation: detail.id, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
                 } label: { Image(systemName: "folder") }.help("保存到项目").accessibilityLabel("保存到项目").disabled(model.busy || !displayed || destination.isEmpty)
                 Button {
                     guard let image = exactImage, displayed else { return }
@@ -363,7 +382,16 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 } label: { Image(systemName: "photo") }.help("复制图片").accessibilityLabel("复制图片").disabled(!displayed)
                 Button { model.sheet = nil } label: { Image(systemName: "xmark") }.help("关闭").accessibilityLabel("关闭")
             }
-            CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
+            if detail.candidates.count > 1 {
+                HStack {
+                    Button("上一张") { if let page = detail.neighbor(-1) { model.sheet = .candidate(page) } }
+                        .disabled(detail.index == 0 || model.busy)
+                    Text("当前页 \(detail.index + 1) / \(detail.candidates.count)").foregroundStyle(.secondary)
+                    Button("下一张") { if let page = detail.neighbor(1) { model.sheet = .candidate(page) } }
+                        .disabled(detail.index == detail.candidates.count - 1 || model.busy)
+                }
+            }
+            CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": text(detail.resultSetId), "candidateId": candidate["candidateId"]]))
             HStack { TextField("保存到项目的目标父目录", text: $destination).textFieldStyle(.roundedBorder); Button("选择目录") { if let path = model.chooseDirectory() { destination = path } } }
             if !localOnly { Toggle("如本机缺少参考包，允许下载这个固定版本", isOn: $allowNetwork).font(.callout) }
             HStack(alignment: .top, spacing: 18) {
@@ -371,7 +399,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                     VStack(alignment: .leading, spacing: 18) {
                         if loadingExact { ProgressView("正在加载精确图片…").frame(maxWidth: .infinity).padding(.vertical, 40) }
                         else if let image = exactImage { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 360).onAppear { displayed = true } }
-                        else if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300) }
+                        else if let image = model.thumbnail(candidate, from: detail.thumbnails) { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300) }
                         if !candidate["titleEn"].string.isEmpty { Text(candidate["titleEn"].string).foregroundStyle(.secondary).textSelection(.enabled) }
                         if !chips.isEmpty {
                             HStack(spacing: 8) {
@@ -379,6 +407,10 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                             }
                         }
                         Text(formatCatalogProse(candidate["description"].string)).textSelection(.enabled)
+                        if let evidence = candidateMatchEvidence(candidate) {
+                            Text("匹配依据").font(.headline)
+                            Text(verbatim: evidence).textSelection(.enabled)
+                        }
                         if !candidate["application"].string.isEmpty { Text("适用场景").font(.headline); Text(formatCatalogProse(candidate["application"].string)).textSelection(.enabled) }
                         if !candidate["dataProfile"].string.isEmpty { Text("数据特征").font(.headline); Text(formatCatalogProse(candidate["dataProfile"].string)).textSelection(.enabled) }
                         CandidateMetaSection(title: "代码文件", lines: jsonStrings(candidate["codeFiles"]), monospaced: true)
@@ -406,12 +438,17 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
             loadingExact = true
             displayed = false
             do {
-                let result = try await model.backend.exactPreview(["resultSetId": model.result["resultSetId"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
+                let result = try await model.backend.exactPreview(["resultSetId": text(detail.resultSetId), "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
+                guard !Task.isCancelled, model.sheet?.id == detail.id.uuidString else { return }
                 preview = result.0
                 bytes = result.1
                 exactImage = result.2
-                try await model.refreshReferenceStates()
-            } catch { model.error = friendlyNetworkError(error) }
+                let states = try await model.backend.request("reference-cache/status", object(["resultSetId": text(detail.resultSetId), "candidateIds": .array([candidate["candidateId"]])]))
+                guard !Task.isCancelled, model.sheet?.id == detail.id.uuidString else { return }
+                referenceStatus = states["items"].array.first(where: { $0["candidateId"] == candidate["candidateId"] }) ?? .null
+            } catch {
+                if !Task.isCancelled, model.sheet?.id == detail.id.uuidString { model.error = friendlyNetworkError(error) }
+            }
             loadingExact = false
         }
     }

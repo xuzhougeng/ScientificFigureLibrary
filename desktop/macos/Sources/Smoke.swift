@@ -76,10 +76,34 @@ func nativeSmokeLog(_ stage: String) {
         try await model.search()
         guard let candidate = model.result["candidates"].array.first else { throw LocalError(message: "Native search did not return the published reference: query=\(model.query), provider=\(model.provider), result=\(model.result.pretty), library=\(model.library)") }
         try require(model.thumbnail(candidate) != nil, "Native thumbnail did not decode")
+        let workingResult = model.result, workingThumbnails = model.thumbnails
+        model.selectedReferences[candidate["candidateId"].string] = candidate
+        try await model.toggleFavorite(candidate, resultSetId: workingResult["resultSetId"].string)
+        guard let favorite = model.favorite(candidate) else { throw LocalError(message: "Native favorite was not saved") }
+        model.section = .favorites
+        try await model.openFavorite(favorite)
+        guard case .candidate(let favoritePage)? = model.sheet else { throw LocalError(message: "Favorite did not open an independent detail") }
+        try require(favoritePage.resultSetId != workingResult["resultSetId"].string && favoritePage.candidate["exactSelector"] == candidate["exactSelector"], "Favorite detail borrowed the working result identity")
+        try require(model.result == workingResult && model.thumbnails == workingThumbnails && model.selectedReferences[candidate["candidateId"].string] == candidate, "Favorite preview changed the search or selection")
+        model.sheet = nil
+        model.section = .discover
+
+        let pair = object(["resultSetId": text("smoke-page"), "candidates": .array([
+            object(["candidateId": text("one")]), object(["candidateId": text("two")])
+        ])])
+        guard let first = CandidateDetailPage(result: pair, thumbnails: .null, candidateId: text("one")),
+              let second = first.neighbor(1) else { throw LocalError(message: "Cannot move within a result page") }
+        try require(first.neighbor(-1) == nil && second.neighbor(1) == nil && second.neighbor(-1)?.index == 0, "Detail navigation escaped the current page")
+        try require(first.id != second.id && first.resultSetId == second.resultSetId && second.candidate["candidateId"].string == "two", "Detail navigation reused the prior presentation")
+        try require(candidateMatchEvidence(.null) == nil, "Legacy results should not show synthetic evidence")
+        try require(candidateMatchEvidence(object(["matchEvidence": object(["kind": text("literal"), "field": text("title"), "text": text("PNG")])])) == "标题原文：PNG", "Literal evidence lost its field")
+        try require(candidateMatchEvidence(object(["matchEvidence": object(["kind": text("inferred"), "reason": text("类型匹配")])])) == "推断：类型匹配", "Inference was rendered as a quote")
+
         let preview = try await backend.exactPreview(["resultSetId": model.result["resultSetId"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
         try require(preview.2.size.width > 0, "Native exact preview is empty")
-        let oldPresentation = UUID(), currentPresentation = UUID()
-        model.sheet = .candidate(candidate, currentPresentation)
+        model.openGalleryCandidate(candidate)
+        guard case .candidate(let currentPage)? = model.sheet else { throw LocalError(message: "Cannot reopen working candidate") }
+        let oldPresentation = favoritePage.id, currentPresentation = currentPage.id
         try await model.materialize(candidate, presentation: oldPresentation, preview: preview.0, image: preview.1, destination: rawRoot + "/project", network: false)
         try require(model.sheet?.id == currentPresentation.uuidString, "An old save flow replaced the reopened candidate")
         try await model.materialize(candidate, presentation: currentPresentation, preview: preview.0, image: preview.1, destination: rawRoot + "/project", network: false)
@@ -112,7 +136,7 @@ func nativeSmokeLog(_ stage: String) {
         model.section = .integrations
         try await Task.sleep(nanoseconds: 200_000_000)
         try capture("integrations-window.png")
-        let report = object(["status": text("passed"), "nativeWindow": .bool(true), "privateRuntime": .bool(environment["SFL_RUNTIME_MODE"] != "system"), "runtimeMode": text(environment["SFL_RUNTIME_MODE"] ?? "bundled"), "syntheticUserActions": .bool(true), "flows": .array(["integrationGuide", "onDemandPreviewManifests", "binding", "upload", "import", "publish", "search", "imageDecode", "localConfirmation", "materialize", "replay", "settings"].map(text))])
+        let report = object(["status": text("passed"), "nativeWindow": .bool(true), "privateRuntime": .bool(environment["SFL_RUNTIME_MODE"] != "system"), "runtimeMode": text(environment["SFL_RUNTIME_MODE"] ?? "bundled"), "syntheticUserActions": .bool(true), "flows": .array(["integrationGuide", "onDemandPreviewManifests", "binding", "upload", "import", "publish", "search", "favoritePreviewContext", "detailNavigation", "matchEvidence", "imageDecode", "localConfirmation", "materialize", "replay", "settings"].map(text))])
         try Data(report.pretty.utf8).write(to: root.appendingPathComponent("native-smoke.json"))
         nativeSmokeLog("shutdown")
         _ = await backend.shutdown()
