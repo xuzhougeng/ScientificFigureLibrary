@@ -43,6 +43,31 @@ enum Sheet: Identifiable {
     var id: String { switch self { case .candidate(let v): return "candidate-" + v["candidateId"].string; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
 }
 
+// Draft input is not the saved binding. In particular a status refresh must not erase an edit.
+struct DirectoryBindingDraft {
+    var path = ""
+    private(set) var saved = ""
+    private(set) var bound: Bool?
+    private(set) var fixed = false
+    init() {}
+    mutating func receive(path next: String, bound nextBound: JSON, source: String) {
+        if path == saved { path = next }
+        saved = next
+        if case let .bool(value) = nextBound { bound = value } else { bound = nil }
+        fixed = ["argument", "FIGURE_LIBRARY_DIR", "FIGURE_WORKSPACE_DIR"].contains(source)
+    }
+    var canReview: Bool {
+        bound != nil && !fixed && !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (path != saved || bound == false)
+    }
+    var explanation: String {
+        if fixed { return bound == false ? "启动配置指定的目录不可用，请检查位置。" : "位置由启动配置指定。" }
+        if bound == nil { return "尚未取得目录状态。" }
+        if bound == true { return "已设置。" }
+        return saved.isEmpty ? "尚未设置。" : "之前保存的目录不可用，请检查位置。"
+    }
+}
+enum DirectoryBindingKind: Equatable { case library, workspace }
+
 @MainActor final class LibraryModel: ObservableObject {
     let backend = Backend()
     @Published var clientVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -91,9 +116,8 @@ enum Sheet: Identifiable {
     var pendingCopyAfterCache: [JSON] = []
     @Published var favorites: [JSON] = []
     @Published var library: [JSON] = []
-    @Published var libraryDirectory = ""
-    @Published var workspaceDirectory = ""
-    @Published var setupRequired = true
+    @Published var libraryBinding = DirectoryBindingDraft()
+    @Published var workspaceBinding = DirectoryBindingDraft()
     @Published var connectionConfiguration = ""
     @Published var integrations: JSON = .null
     @Published var previewCache: JSON = .null
@@ -160,9 +184,10 @@ enum Sheet: Identifiable {
     func status() async throws {
         try? await refreshCustomTags()
         let value = try await backend.call("figure_library_source_status")
-        setupRequired = value["setup"]["required"].bool
-        if value["library"]["directorySource"].string != "legacy-default" { libraryDirectory = value["library"]["root"].string }
-        workspaceDirectory = value["workspace"]["root"].string
+        let library = value["library"], workspace = value["workspace"], setup = value["setup"]
+        let source = library["directorySource"].string
+        libraryBinding.receive(path: source == "legacy-default" ? "" : library["root"].string, bound: setup["libraryBound"], source: source)
+        workspaceBinding.receive(path: workspace["root"].string, bound: setup["workspaceBound"], source: workspace["directorySource"].string)
         if let connection = try? await backend.request("connection") { connectionConfiguration = connection.pretty }
         if let cache = try? await backend.request("preview-cache") { previewCache = cache }
         if let network = try? await backend.request("network-access") { networkAccess = network }
@@ -291,17 +316,23 @@ enum Sheet: Identifiable {
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowedFileTypes = types
         return panel.runModal() == .OK ? panel.url : nil
     }
-    func bind() async throws {
-        let workspace = workspaceDirectory
-        let value = try await backend.call("figure_library_plan_bind_global", ["libraryDirectory": text(libraryDirectory), "migrationMode": text("none")])
-        let plan = value["plan"]
-        sheet = .plan(PendingPlan(title: "设置图库存储位置", value: value, operation: "figure_library_apply_bind_global", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
-            guard let self = self else { return }
-            let value = try await self.backend.call("figure_library_plan_bind_workspace", ["workspaceDirectory": text(workspace)])
-            self.sheet = .plan(PendingPlan(title: "绑定本地工作区", value: value, operation: "figure_library_apply_bind_workspace", arguments: ["planDigest": value["plan"]["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
-                try await self?.status(); self?.message = "本机目录已绑定。"
+    func planBinding(_ kind: DirectoryBindingKind) async throws {
+        let isLibrary = kind == .library
+        let draft = isLibrary ? libraryBinding : workspaceBinding
+        guard draft.canReview else { return }
+        let scope = isLibrary ? "global" : "workspace"
+        let args = isLibrary ? ["libraryDirectory": text(draft.path), "migrationMode": text("none")] : ["workspaceDirectory": text(draft.path)]
+        let value = try await backend.call("figure_library_plan_bind_" + scope, args)
+        guard (isLibrary ? libraryBinding.path : workspaceBinding.path) == draft.path else {
+            message = "输入的目录已更改，请重新检查当前路径。"; return
+        }
+        sheet = .plan(PendingPlan(title: isLibrary ? "设置图库存储位置" : "设置本地工作区", value: value, operation: "figure_library_apply_bind_" + scope,
+            arguments: ["planDigest": value["plan"]["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
+                guard let self = self else { return }
+                if isLibrary, self.libraryBinding.path == draft.path { self.libraryBinding.path = self.libraryBinding.saved }
+                if !isLibrary, self.workspaceBinding.path == draft.path { self.workspaceBinding.path = self.workspaceBinding.saved }
+                self.message = isLibrary ? "图库位置已保存。" : "工作区位置已保存。"
             }))
-        }))
     }
     func apply(_ plan: PendingPlan) async throws {
         _ = try await backend.call(plan.operation, plan.arguments, approve: true)

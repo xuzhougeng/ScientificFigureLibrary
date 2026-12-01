@@ -18,8 +18,8 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                 if !model.ready {
                     VStack(spacing: 18) { ProgressView(); Text(model.error ?? "正在启动本地知识库…"); Button("重试") { Task { await model.start() } }; if model.backend.usesSystemNode { Button("选择本机 Node…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false; if panel.runModal() == .OK, let url = panel.url { UserDefaults.standard.set(url.path, forKey: "SFLNodeBinary"); Task { await model.start() } } } } }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    if model.setupRequired && currentSection != .settings {
-                        HStack { Label("先选择图库存储位置和本地工作区", systemImage: "folder.badge.gearshape"); Spacer(); Button("设置目录") { model.section = .settings } }.padding().background(libraryGreen.opacity(0.10))
+                    if model.libraryBinding.bound == false && (currentSection == .library || currentSection == .add) {
+                        HStack { Label("先设置保存参考图和草稿的图库位置", systemImage: "folder.badge.gearshape"); Spacer(); Button("设置图库位置") { model.section = .settings } }.padding().background(libraryGreen.opacity(0.10))
                     }
                     if model.showUpdateBanner {
                         HStack {
@@ -127,6 +127,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 @MainActor struct DiscoverView: View {
     @ObservedObject var model: LibraryModel
     var candidates: [JSON] { model.result["candidates"].array }
+    var hasSearchFilters: Bool { !model.provider.isEmpty || !model.customTagFilter.isEmpty || !model.dataProfile.isEmpty }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -164,11 +165,17 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                             Text("可以输入图形名称，也可以使用上面的常见图形。").foregroundStyle(.secondary)
                         } else if !model.result["query"].string.isEmpty {
                             Text("没有找到与“\(model.result["query"].string)”匹配的图片").font(.headline)
-                            Text("试试更短的名称，或在不改变来源和标签的情况下浏览。").foregroundStyle(.secondary)
-                            Button("浏览当前范围") { model.perform { try await model.gallery() } }.disabled(model.busy)
+                            Text(hasSearchFilters ? "可以先放宽筛选，保留关键词继续搜索。" : "试试更短的名称，或浏览全部图片。").foregroundStyle(.secondary)
+                            if !hasSearchFilters { Button("浏览全部图片") { model.perform { try await model.gallery() } }.disabled(model.busy) }
                         } else {
                             Text("当前范围没有图片").font(.headline)
                             Text("检查来源或标签筛选；也可以在「连接外部图库」查看来源状态。").foregroundStyle(.secondary)
+                        }
+                        if model.result != .null && hasSearchFilters {
+                            Button("清除筛选，保留搜索词") { model.perform {
+                                model.provider = ""; model.customTagFilter = ""; model.dataProfile = ""
+                                try await model.search()
+                            } }.disabled(model.busy)
                         }
                     }.frame(maxWidth: .infinity).padding(.vertical, 80)
                 }
@@ -327,7 +334,8 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     private let showTechnical = true
     @State private var loadingExact = false
     var chips: [String] {
-        [candidate["sourceLabel"].string, candidate["assetKind"].string, candidate["language"].string, candidate["plotFamily"].string].filter { !$0.isEmpty }
+        let kind = ["plot_template": "绘图模板", "visual_reference": "图片参考"][candidate["assetKind"].string] ?? ""
+        return [candidate["sourceLabel"].string, kind, candidate["language"].string, candidate["plotFamily"].string].filter { !$0.isEmpty && $0 != "none" && $0 != "unknown" }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -415,6 +423,9 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(plan.title).font(.title2).bold()
+            if plan.operation == "figure_library_apply_publish_working_revision" {
+                Text("这个版本不可修改；以后仍可编辑草稿，另发新版。").foregroundStyle(.secondary)
+            }
             if let templateID = plan.arguments["expectedTemplateId"]?.string, !templateID.isEmpty {
                 LabeledContent("模板", value: templateID).textSelection(.enabled)
             }
@@ -443,7 +454,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     var body: some View {
         VStack {
             HStack {
-                Picker("显示方式", selection: $layout) { Text("Gallery").tag("gallery"); Text("List").tag("list") }.pickerStyle(.segmented).frame(width: 180)
+                Picker("显示方式", selection: $layout) { Text("卡片").tag("gallery"); Text("列表").tag("list") }.pickerStyle(.segmented).frame(width: 180)
                 Picker("自定义标签", selection: $model.libraryTagFilter) {
                     Text("全部自定义标签").tag("")
                     ForEach(model.allCustomTags, id: \.self) { Text($0).tag($0) }
@@ -656,7 +667,7 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
             SwiftUI.Section {
                 Text("这里管理 FigureYa、Open Figure、社区图库和你添加的已签名图库。它们与「我的图库」分开；本机已发布的资产请到「我的图库」查看。").foregroundStyle(.secondary)
                 if model.providers.filter({ $0["providerId"].string != "org.scientificfigurelibrary.local" }).isEmpty {
-                    Text("绑定本机目录后可查看内置外部图库。").foregroundStyle(.secondary)
+                    Text("当前没有列出外部来源。请刷新状态；浏览内置图库不需要先绑定本机目录。").foregroundStyle(.secondary)
                 }
                 ForEach(model.providers.indices, id: \.self) { index in
                     if model.providers[index]["providerId"].string != "org.scientificfigurelibrary.local" {
@@ -728,6 +739,22 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
         let label = gallery["sourceLabel"].string.isEmpty ? prefetchingProviderId : gallery["sourceLabel"].string
         return prefetchConfirmText(label: label, gallery: gallery)
     }
+    private func bindingRow(_ title: String, draft: Binding<DirectoryBindingDraft>, kind: DirectoryBindingKind) -> some View {
+        VStack(alignment: .leading) {
+            if draft.wrappedValue.fixed {
+                LabeledContent(title, value: draft.wrappedValue.saved).textSelection(.enabled)
+            } else {
+                HStack {
+                    TextField(title, text: draft.path)
+                    Button("选择") { if let path = model.chooseDirectory() { draft.wrappedValue.path = path } }
+                    if draft.wrappedValue.canReview {
+                        Button("检查并确认") { model.perform { try await model.planBinding(kind) } }.disabled(model.busy)
+                    }
+                }
+            }
+            Text(draft.wrappedValue.explanation).font(.caption).foregroundStyle(.secondary)
+        }
+    }
     var body: some View {
         Form {
             SwiftUI.Section("客户端更新") {
@@ -743,10 +770,9 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
                 }
             }
             SwiftUI.Section("本机目录") {
-                HStack { TextField("图库存储位置", text: $model.libraryDirectory); Button("选择") { if let value = model.chooseDirectory() { model.libraryDirectory = value } } }
-                HStack { TextField("本地工作区", text: $model.workspaceDirectory); Button("选择") { if let value = model.chooseDirectory() { model.workspaceDirectory = value } } }
-                Text("目录跨项目共享；更改绑定前会显示具体计划。").foregroundStyle(.secondary)
-                Button("检查并确认目录") { model.perform { try await model.bind() } }.disabled(model.busy || model.libraryDirectory.isEmpty || model.workspaceDirectory.isEmpty)
+                bindingRow("图库存储位置", draft: $model.libraryBinding, kind: .library)
+                bindingRow("本地工作区", draft: $model.workspaceBinding, kind: .workspace)
+                Text("两个位置独立设置。检查目录只生成计划，确认后才会保存。").foregroundStyle(.secondary)
             }
             SwiftUI.Section("系统代理") {
                 Text("访问 GitHub 清单和预览图时，可走本机回环 HTTP 代理（CONNECT）。目标仍是 GitHub 的 HTTPS 地址，下载后按 SHA-256 校验。默认关闭，以免 Clash fake-ip（如 198.18.x）被当成目标地址。").foregroundStyle(.secondary)

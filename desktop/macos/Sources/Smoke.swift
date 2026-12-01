@@ -16,6 +16,17 @@ func nativeSmokeLog(_ stage: String) {
     func require(_ condition: Bool, _ message: String) throws { if !condition { throw LocalError(message: message) } }
     do {
         try require(model.ready, model.error ?? "Native backend did not start")
+        var draft = DirectoryBindingDraft()
+        draft.receive(path: rawRoot, bound: .bool(true), source: "locator")
+        try require(draft.path == rawRoot && !draft.canReview, "Saved directory should not prompt for a new plan")
+        draft.path = rawRoot + "/typed-path"
+        draft.receive(path: rawRoot + "/updated", bound: .bool(true), source: "locator")
+        try require(draft.path == rawRoot + "/typed-path" && draft.canReview, "Status refresh replaced unsaved directory input")
+        draft.path = draft.saved
+        draft.receive(path: draft.saved, bound: .bool(false), source: "locator")
+        try require(draft.canReview, "Unavailable saved directory must be re-checkable")
+        draft.receive(path: rawRoot, bound: .bool(true), source: "FIGURE_LIBRARY_DIR")
+        try require(!draft.canReview && draft.fixed, "Do not offer to rebind a fixed launch location")
         nativeSmokeLog("connection guide and bindings")
         let backend = model.backend
         let connection = try await backend.request("connection")
