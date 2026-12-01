@@ -1,3 +1,4 @@
+import { crc32 } from "./crc32.ts";
 import { replaceSourcePackFile, withSourcePackWriteLock } from "./source-pack-cache.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -285,17 +286,6 @@ function readUInt32(bytes: Uint8Array, offset: number) {
       (bytes[offset + 3]! << 24)) >>>
     0
   );
-}
-
-function crc32(value: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of value) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 function foldedPath(value: string) {

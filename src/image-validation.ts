@@ -1,3 +1,4 @@
+import { crc32 } from "./crc32.ts";
 function u16be(bytes: Uint8Array, offset: number) {
   return bytes[offset]! * 0x100 + bytes[offset + 1]!;
 }
@@ -42,17 +43,6 @@ function saneDimensions(width: number, height: number) {
     height <= 100_000 &&
     width * height <= 268_435_456
   );
-}
-
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 function validPng(bytes: Uint8Array) {

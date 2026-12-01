@@ -1,3 +1,4 @@
+import { crc32 } from "./crc32.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -214,17 +215,6 @@ interface ArchiveInventoryEntry {
 
 function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function crc32(value: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of value) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
