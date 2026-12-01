@@ -23,7 +23,9 @@ test("import starts with the image, suggests but never overwrites an edited name
   field("title").value = "我写的标题";
   choose("image", "其他.jpg"); assert.equal(field("title").value, "我写的标题");
   choose("code", "scatter.py"); assert.equal(field("language").value, "Python"); assert.equal(field("language").disabled, false);
+  field("confirmed").checked = true;
   choose("code", "plot.R"); assert.equal(field("language").value, "R");
+  assert.equal(field("confirmed").checked, false, "a different file pair needs its own author confirmation");
   choose("code", "notes.txt"); assert.equal(field("language").value, "", "plain text is not assumed to be R code");
   choose("code"); assert.equal(field("language").disabled, true);
   assert.equal(new dom.window.FormData(form).has("language"), false);

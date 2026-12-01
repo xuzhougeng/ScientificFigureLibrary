@@ -23,8 +23,9 @@ export function mountImportFiles(form: HTMLFormElement) {
     const name = image.files?.[0]?.name.replace(/\.[^.]+$/u, "");
     if (name && (!title.value.trim() || title.value === lastSuggestion)) title.value = name;
     lastSuggestion = name;
+    field("confirmed").checked = false;
   });
-  code.addEventListener("change", syncCode);
+  code.addEventListener("change", () => { syncCode(); field("confirmed").checked = false; });
   form.addEventListener("reset", () => { lastSuggestion = undefined; queueMicrotask(syncCode); });
   syncCode();
 }
