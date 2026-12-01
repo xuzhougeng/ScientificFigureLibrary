@@ -9,6 +9,68 @@ Only the complete provider-qualified `ref` travels between processes. It
 identifies an asset version, not a displayed image, user choice or receipt.
 A failed exact lookup must never resolve to a namesake or the current head.
 
+## Local CLI session (JSON Lines)
+
+The explicit `scientific-figure-library session` subcommand is a local,
+stateful adapter for clients that can drive a child process but cannot use MCP.
+It does not open a network listener or change the default stdio MCP entrypoint.
+The one-shot metadata commands above are unchanged and do not use this envelope.
+
+**Framing and discovery.** Send one UTF-8 JSON object per line to stdin, at most
+8 MiB per line. Each request has a required `id` (nonblank string of at most
+128 UTF-16 code units, or a nonnegative safe integer), required `op`, and optional object `args` (default
+`{}`). Read one JSON line from stdout per request; keep stderr separate. The
+`id` correlates a response, not a business `operationId`, confirmation or
+replay key. Start with `{"id":1,"op":"help"}`; the reply's `result.operations`
+lists the allowed operations. Send `{"id":2,"op":"help","args":{"op":"preview"}}`
+for its description and `inputSchema`. Discover argument names this way rather
+than mapping arbitrary MCP tool names onto the shell adapter. Outside a
+session, `session --list` and `session --help <op>` print these same
+discovery results directly as JSON and exit; no request framing is needed.
+
+| Purpose | Session operations (besides `help`) |
+| --- | --- |
+| Guidance, binding status and discovery | `skill`, `status`, `sources`, `search`, `page`, `catalog`, `describe`, `history` |
+| Show candidates, exact review and task handoff | `images`, `preview`, `confirm`, `plot-task` |
+| Inspect a local Working Revision | `review`, `working-preview` |
+| Prepare / apply an approved local operation | `materialize-plan`, `materialize-apply`, `import-plan`, `import-apply`, `publish-plan`, `publish-apply` |
+
+**Responses.** Discovery returns `{id, ok:true, result:…}` with the discovery
+data directly in `result`. For a business call, `result` carries the service's
+`structuredContent`, `content` and, when present, `isError`. A text block has
+`type:"text"` and `text`; an image block has `type:"image"`, `mimeType` and
+`path` to a file in the process's temporary session directory instead of
+base64 bytes. Component-only MCP `_meta` is not forwarded. An invalid request
+or dispatch failure returns `{id, ok:false, error:{code,message}}`, not a
+business result (`id:null` if no valid request ID was recovered).
+**Never treat `ok:true` as business success:** check
+`result.isError` and the terminal `result.structuredContent.envelope`
+(`outcome`, `code`, `nextAction`) when present; blocked, conflicting or
+confirmation-required actions are not successful writes.
+
+**Authority and lifetime.** Keep the child alive while using its result set,
+cursor, challenge, preview receipt and pending plan. Open temporary images in
+the host viewer before reporting they were inspected. After the user selects
+the exact candidate or specifically delegates review, use `preview` with
+the unchanged provider/selector and result set. `confirm` consumes the
+single-use challenge only after the exact headless review; a candidate
+thumbnail or returned path is not confirmation. A receipt permits planning,
+not applying. Present the plan (including target and network policy), get
+approval, then apply with its exact digest, required expected identity/target
+and business operation ID. The same Plan/Apply rules hold for importing and
+publishing. For a local draft, `review` opens its review state and
+`working-preview` displays the specified working revision; neither is a
+substitute for a published candidate's exact preview/receipt.
+`publish-apply` publishes an immutable **local** release, not a
+GitHub PR or remote release. No operation executes plotting code.
+
+Close stdin (EOF) and wait for the child at the end. Normal shutdown removes
+the session's temporary images; forced termination may leave them behind.
+The adapter limits temporary images to 1,024 files / 128 MiB per session;
+if the budget is exhausted, don't move an old receipt to a fresh session.
+Neither paths nor credentials from an old session reauthorize another session.
+See the [driver example and quickstart](QUICKSTART.md#persistent-cli-session).
+
 ## 0.9.1 network and MCP update status
 
 The local Settings page saves one machine/user `network-access.json`. An already-running

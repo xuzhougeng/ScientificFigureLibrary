@@ -18,9 +18,9 @@ machine can use the same explicitly bound Library; neither executes plotting cod
 
 ## Connect a coding agent
 
-- **Shell access only?** Use [the one-shot metadata CLI](#shell-only-agent) for
-  search and exact description. Use MCP or the local app when you need images,
-  confirmation or materialization.
+- **Shell access only?** Use [one-shot commands](#shell-only-agent) for
+  metadata. If you can keep a child process open, use a [CLI session](#persistent-cli-session)
+  for candidate images, exact preview and approved operations. Neither requires MCP.
 - **Already have the local app?** Open **连接外部工具**, select your host and
   copy its configuration. Keep the installed app in place: the host starts
   its own server using those executable paths. Restart the host and go to
@@ -38,8 +38,8 @@ machine can use the same explicitly bound Library; neither executes plotting cod
 This path needs Node.js 22+ in the environment **where the agent runs**. Use
 the checkout containing the new commands, or a local npm tarball built from it.
 The original 0.10.0 release does not include them. Don't assume an installed
-version or `npm latest` has the commands: check that `--help` lists **both
-search and describe**. With no subcommand the executable starts stdio MCP
+version or `npm latest` has the commands: check that `--help` lists **search,
+describe and session** for the features you need. With no subcommand the executable starts stdio MCP
 and waits for a host; `--local` still starts the local client.
 
 **From this source checkout** (PowerShell 7, from the repository root):
@@ -109,6 +109,54 @@ document on stdout: it has a `schema` and an `error` object with `code` and
 `message`. Stderr is only for additional diagnostics; keep it separate
 from stdout. These commands return metadata,
 not images, a reusable MCP cursor, a preview receipt, or a materialization plan.
+
+## Persistent CLI session
+
+Use `scientific-figure-library session` when the next request depends on what
+you saw in the last one. The host starts **one** child, writes UTF-8 JSON Lines
+to its stdin, and reads a reply line from stdout for each request. There is no
+network listener. Running a new command for each line loses the session.
+No-argument stdio MCP is a different protocol.
+
+From a built checkout, try the [read-only Node example](../examples/cli-session.mjs):
+
+```powershell
+node "./examples/cli-session.mjs"
+```
+
+It uses Node's child-process API rather than shell quoting, so the same script
+works on Windows and POSIX. With the npm prefix from the installation example,
+the script is at `node "$prefix/node_modules/scientific-figure-library/examples/cli-session.mjs"`.
+The example does not confirm a selection or apply a plan.
+
+To see the whitelist **without** keeping a child open, run
+`scientific-figure-library session --list`; to inspect the inputs for one
+operation, run `scientific-figure-library session --help preview`. These
+discovery commands print JSON and exit. For a host that already has a child
+open, the equivalent **request lines** are:
+
+```jsonl
+{"id":1,"op":"help"}
+{"id":2,"op":"help","args":{"op":"preview"}}
+```
+
+`help` lists supported operations. With `args.op`, it returns the actual
+input schema; use it instead of guessing arguments from the command name.
+For a first image: use `search`, pass that result set and candidate IDs to
+`images`, then open the returned image block's **local path** in a host image
+viewer. A path alone is not a displayed image. Only after the user selects a
+candidate (or authorizes that specific review), request its exact `preview`.
+Don't send `confirm` just because you received a challenge; review the exact
+image first. Any materialization plan still needs separate approval before apply.
+
+Check both levels of each reply: `ok:false` is a request/protocol error;
+`ok:true` means a reply was delivered, **not** that the business operation
+succeeded or was approved. Read `result.isError` and the business
+`result.structuredContent.envelope` when present. Close stdin when done
+and wait for exit: temporary image files are removed on normal shutdown.
+Do not save their paths as durable references. See the
+[session wire contract](PROTOCOL.md#local-cli-session-json-lines) for the
+allowlist, error shape and lifetime rules.
 
 ## From source
 
