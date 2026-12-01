@@ -10,7 +10,10 @@ import test from "node:test";
 import { isolateTestEnvironment } from "../scripts/test-environment.mjs";
 import { ensureLibraryRootMarker } from "../src/library-runtime.ts";
 
-const entry = path.resolve(import.meta.dirname, "../src/index.ts");
+// Normal npm test workers discard inherited SFL_* settings. A release tester
+// can explicitly point a standalone node --test run at the installed binary.
+const entry = process.env.SFL_SESSION_TEST_ENTRY
+  ? path.resolve(process.env.SFL_SESSION_TEST_ENTRY) : path.resolve(import.meta.dirname, "../src/index.ts");
 async function isolated(t: {after: (cb: () => Promise<void>) => void}) {
   const cwd = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "sfl session test "));
   t.after(() => fs.rm(cwd, { recursive: true, force: true }));
