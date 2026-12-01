@@ -376,6 +376,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
           title: item.title,
           ...(item.titleEn ? { titleEn: item.titleEn } : {}),
           retrievalScore: request.browse ? 1 : evidence.score,
+          ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings: [...new Set(review.warnings.map((warning) => warning.message))],

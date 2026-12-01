@@ -215,6 +215,7 @@ function userCandidate(
     sourceLabel: "User Library",
     title: template.title,
     retrievalScore: evidence.score,
+    ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
     matchedTerms: evidence.matchedTerms.slice(0, 12),
     reasons: evidence.reasons,
     warnings,

@@ -358,7 +358,15 @@ export interface ManagementReference {
   updateVia?: "plan-apply" | "diff-upsert" | "gallery-sync";
 }
 
+/** An explanation of retrieval, never of review, validation or similarity decisions. */
+export type SearchMatchField = "templateId" | "title" | "titleEn" | "tags" | "description" | "scientificQuestion"
+  | "application" | "dataProfile" | "inputFiles" | "codeFiles" | "packages" | "visualProfile";
+export type SearchMatchEvidence =
+  | { kind: "literal"; field: SearchMatchField; text: string }
+  | { kind: "inferred"; reason: string };
+
 export interface TemplateCandidate {
+  matchEvidence?: SearchMatchEvidence;
   previewDelivery?: "download";
   matchKind?: "identity" | "similar";
   templateId: string;

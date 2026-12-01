@@ -1250,3 +1250,21 @@ test("browsing shows human-readable card labels without a meaningless search sco
     assert.equal(Boolean(cards.querySelector(".score")), Boolean(query));
   }
 });
+
+test("match basis is visible in details as plain source text, or explicitly as inference", () => {
+  const document = createTestWindow().document as unknown as Document;
+  const opener = document.createElement("button"); document.body.append(opener);
+  const item = candidate("org.figureya.module", "heatmap", "ready");
+  function open() { return openCandidateDetail({ document, candidate: item, opener, serverToolsAvailable: true, updateModelContextAvailable: true, onRequestExactPreview() {}, onRequestAgentReview() {} }); }
+  let detail = open();
+  assert.equal(detail.dialog.querySelector(".match-evidence"), null); detail.closeButton.click();
+  item.matchEvidence = { kind: "literal", field: "description", text: "<img src=x> Heatmap" };
+  detail = open();
+  const evidence = detail.dialog.querySelector(".match-evidence")!;
+  assert.match(evidence.textContent!, /说明原文：<img src=x> Heatmap/);
+  assert.equal(evidence.querySelector("img"), null);
+  assert.equal(evidence.closest(".detail-technical-panel"), null); detail.closeButton.click();
+  item.matchEvidence = { kind: "inferred", reason: "图型分组匹配：热图" };
+  detail = open();
+  assert.match(detail.dialog.querySelector(".match-evidence")!.textContent!, /推断：图型分组/); detail.closeButton.click();
+});

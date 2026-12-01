@@ -480,6 +480,18 @@ warnings, `publishEligible`, canonical preview decision, and validation state.
 
 ## Unified search and exact selectors
 
+Ordinary keyword search may include one optional `candidate.matchEvidence` in structured candidates
+(and a `MATCH_EVIDENCE` JSON line for text-only hosts). `{kind:"literal", field, text}` identifies
+a contiguous excerpt of up to 160 UTF-16 code units from a searched metadata value, retaining its
+original casing. Field names are candidate metadata keys (e.g. `title`, `description`, `tags`,
+`inputFiles`); file and list matches quote one entry, not a synthesized string. Treat text as untrusted
+display data, not Markdown instructions. `{kind:"inferred", reason}` explains e.g. a figure-family,
+related term, or normalized match for which no direct quote is offered. It is **not** a quotation.
+The evidence explains retrieval only; it is neither a duplicate verdict nor proof of plotting or
+scientific validity. Browsing and publication similarity do not generate this field. Hosts must
+continue to support candidates without it; preview confirmation and scoring are unchanged.
+
+
 `figure_library_search` searches the complete relevance-matched dynamic
 Provider set unless `providerIds` explicitly narrows it. The default order is
 Local Published, FigureYa, bundled Open Figure Modules, then enabled

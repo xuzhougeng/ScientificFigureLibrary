@@ -2,7 +2,7 @@ import { markdownPlainText } from "./figure-description.ts";
 import { familyWords, PLOT_FAMILY_GROUPS, type PlotFamilyGroup } from "./plot-family-groups.ts";
 import { DOMAINS, type DomainId } from "./domains.ts";
 import { correctSearchTypos, SEARCH_CONCEPTS } from "./search-vocabulary.ts";
-import type { SearchRequest, TemplateCandidate } from "./types.ts";
+import type { SearchMatchEvidence, SearchMatchField, SearchRequest, TemplateCandidate } from "./types.ts";
 
 const STOP_WORDS = new Set([
   "a",
@@ -257,6 +257,8 @@ function matchesIdentifier(identifier: string, identifierWords: string, value: s
 
 export interface SearchIntent {
   exactQuery?: string;
+  /** Unexpanded terms actually supplied for ordinary search; absent for browsing/similarity. */
+  directTerms?: ReadonlySet<string>;
   families: string[];
   /** Figure-type groups the query names, matched against an entry's declared groups. */
   groups: PlotFamilyGroup[];
@@ -285,12 +287,15 @@ export interface SearchableTemplate {
   codeFiles: string[];
   packages: string[];
   tags?: string[];
+  /** FigureYa uses inferred taxonomy labels as search tags, not source quotations. */
+  derivedTags?: true;
   /** Every figure-type group the entry belongs to, primary first. */
   familyGroups?: readonly string[];
   domains?: readonly string[];
 }
 
 export interface SearchEvidence {
+  matchEvidence?: SearchMatchEvidence;
   score: number;
   matchedTerms: string[];
   familyMatches: string[];
@@ -408,8 +413,14 @@ export function buildSearchIntent(request: SearchRequest): SearchIntent {
     .filter((pair) => !weighted.has(pair))
     .slice(0, 12)
     .map((value) => ({ value, weight: 1.5, weak: true }));
+  // Never quote a spelling correction, family alias or generated Chinese bigram as user-supplied text.
+  const inputTexts = request.exactQuery && !request.browse
+    ? [request.query, request.dataProfile ?? "", request.visualProfile ?? ""].map(normalizeSearchText)
+    : undefined;
   return {
     ...(request.exactQuery && { exactQuery: request.exactQuery }),
+    ...(inputTexts && { directTerms: new Set(strong.filter(term => !GENERIC_TERMS.has(term.value) &&
+      inputTexts.some(text => containsPhrase(text, term.value))).map(term => term.value)) }),
     families: families.map((family) => family.id),
     groups,
     domains,
@@ -430,59 +441,116 @@ export function compareSearchHits(leftId: string, leftScore: number, rightId: st
   return rightScore - leftScore || leftId.localeCompare(rightId);
 }
 
+/** Slice the original field, never using offsets from normalized Markdown/NFKC.
+ * Keep the quote on one original line and do not cut a surrogate pair in half. */
+function literalSnippet(raw: string, visible: string, term: string, embedded: boolean): string | undefined {
+  const boundary = !embedded && /^[a-z0-9][a-z0-9 ._+-]*$/u.test(term);
+  const re = new RegExp((boundary ? "(?<![a-z0-9])" : "") + escapeRegex(term) + (boundary ? "(?![a-z0-9])" : ""), "iu");
+  const match = re.exec(visible);
+  if (!match) return;
+  let start = Math.max(0, match.index - 42, visible.lastIndexOf("\n", match.index) + 1);
+  const eol = visible.indexOf("\n", match.index);
+  let end = Math.min(visible.length, start + 160, eol === -1 ? Infinity : eol);
+  if (start > 0 && /[\uDC00-\uDFFF]/u.test(visible[start]!)) start++;
+  if (end < visible.length && /[\uDC00-\uDFFF]/u.test(visible[end]!)) end--;
+  const snippet = visible.slice(start, end).trim();
+  // Markdown parsing may collapse spaces or hide a link URL. Never return reconstructed text as a quote.
+  if (snippet && raw.includes(snippet)) return snippet;
+  return match[0].length <= 160 && raw.includes(match[0]) ? match[0] : undefined;
+}
+
+function explainMatch(
+  template: SearchableTemplate, intent: SearchIntent, exact: string | undefined,
+  fields: readonly { name: string; keys: readonly SearchMatchField[]; embedded: boolean }[],
+  matches: ReadonlyMap<string, string[]>, category: string | undefined, prose: Partial<Record<SearchMatchField, string>>,
+): SearchMatchEvidence {
+  if (exact && intent.exactQuery) {
+    for (const field of ["templateId", "title", "titleEn"] as const) {
+      const raw = template[field];
+      if (raw && normalizeSearchText(raw) === intent.exactQuery) {
+        const text = literalSnippet(raw, raw, intent.exactQuery, true);
+        if (text) return { kind: "literal", field, text };
+      }
+    }
+  }
+  for (const { name, keys, embedded } of fields) {
+    const terms = (matches.get(name) ?? []).filter(term => intent.directTerms!.has(term));
+    if (!terms.length) continue;
+    for (const field of keys) {
+      if (field === "tags" && template.derivedTags) continue;
+      const value = template[field];
+      for (const raw of Array.isArray(value) ? value : value ? [value] : []) {
+        for (const term of terms) {
+          const text = literalSnippet(raw, prose[field] ?? raw, term, embedded && term.length >= 3);
+          if (text) return { kind: "literal", field, text };
+        }
+      }
+    }
+  }
+  const first = matches.entries().next().value;
+  const reason = exact ?? category ?? (first ? `相关检索词命中${first[0]}：${first[1][0]}` : "相关检索词匹配");
+  return { kind: "inferred", reason: reason.slice(0, 160).replace(/[\uD800-\uDBFF]$/u, "") };
+}
+
 export function scoreSearchableTemplate(
   template: SearchableTemplate,
   intent: SearchIntent,
 ): SearchEvidence {
+  const prose = {
+    description: markdownPlainText(template.description),
+    application: markdownPlainText(template.application),
+    dataProfile: markdownPlainText(template.dataProfile),
+    visualProfile: markdownPlainText(template.visualProfile ?? ""),
+  };
   const title = [template.title, template.titleEn].filter(Boolean).join(" ");
   const fields = [
     {
-      name: "标题/标识",
+      name: "标题/标识", keys: ["title", "titleEn", "templateId"],
       value: normalizeSearchText(`${template.templateId} ${title}`),
       weight: 10,
       embedded: true,
     },
     {
-      name: "标签",
+      name: "标签", keys: ["tags"],
       value: normalizeSearchText(template.tags?.join(" ") ?? ""),
       weight: 8,
       embedded: false,
     },
     {
-      name: "主要说明",
-      value: normalizeSearchText(markdownPlainText(template.description)),
+      name: "主要说明", keys: ["description"],
+      value: normalizeSearchText(prose.description),
       weight: 5,
       embedded: false,
     },
     {
-      name: "科学问题",
+      name: "科学问题", keys: ["scientificQuestion"],
       value: normalizeSearchText(template.scientificQuestion ?? ""),
       weight: 7,
       embedded: false,
     },
     {
-      name: "应用场景",
-      value: normalizeSearchText(markdownPlainText(template.application)),
+      name: "应用场景", keys: ["application"],
+      value: normalizeSearchText(prose.application),
       weight: 3,
       embedded: false,
     },
     {
-      name: "数据需求",
+      name: "数据需求", keys: ["dataProfile", "inputFiles", "codeFiles"],
       value: normalizeSearchText(
-        `${markdownPlainText(template.dataProfile)} ${template.inputFiles.join(" ")} ${template.codeFiles.join(" ")}`,
+        `${prose.dataProfile} ${template.inputFiles.join(" ")} ${template.codeFiles.join(" ")}`,
       ),
       weight: 3,
       embedded: false,
     },
     {
-      name: "依赖包",
+      name: "依赖包", keys: ["packages"],
       value: normalizeSearchText(template.packages.join(" ")),
       weight: 1,
       embedded: false,
     },
     {
-      name: "视觉特征",
-      value: normalizeSearchText(markdownPlainText(template.visualProfile ?? "")),
+      name: "视觉特征", keys: ["visualProfile"],
+      value: normalizeSearchText(prose.visualProfile),
       weight: 3,
       embedded: false,
     },
@@ -600,6 +668,10 @@ export function scoreSearchableTemplate(
     // A deliberately named template can have a short or generic title whose
     // tokens alone would be discarded. Only an explicit exact lookup admits it.
     score: Math.max(score, lookup ? 1 : 0),
+    ...(intent.directTerms && (lookup || score > 0) ? {
+      matchEvidence: explainMatch(template, intent, lookup, fields, fieldMatches,
+        familyMatches.length ? reasons[0] : facetNotes[0], prose),
+    } : {}),
     matchedTerms: [...matchedTerms],
     familyMatches,
     reasons: reasons.slice(0, 3),

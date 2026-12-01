@@ -2135,6 +2135,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
         sourceLabel: this.descriptor.sourceLabel,
         title: entry.title,
         retrievalScore: request.browse ? 1 : evidence.score,
+        ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
         matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
         reasons: request.browse ? ["图库浏览"] : evidence.reasons,
         warnings: [

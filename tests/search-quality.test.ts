@@ -161,3 +161,31 @@ test("literal lookup changes only the exact tier, never the similarity-only or p
   assert.deepEqual(exact.map(i => i.templateId), ["local", "bilingual", "partial"]);
   assert.deepEqual(exact.at(-1), original[0]);
 });
+
+test("ordinary search reports one source-backed quote or a labelled inference, without changing scores", async () => {
+  const template = { title: "Example", templateId: "opaque-test", application: "", dataProfile: "", inputFiles: [], codeFiles: [], packages: [] };
+  const run = (query: string, fields: Partial<import("../src/search-ranking.ts").SearchableTemplate>, ordinary = true) =>
+    scoreSearchableTemplate({ ...template, description: "", ...fields }, buildSearchIntent({ query, ...(ordinary && { exactQuery: normalizeSearchText(query) }) }));
+  const description = "前".repeat(350) + " 😀 MeAsUredMarker 后面的元数据。";
+  const hit = run("measuredmarker", { description });
+  assert.equal(hit.score, run("measuredmarker", { description }, false).score);
+  assert.equal(hit.matchEvidence?.kind, "literal");
+  if (hit.matchEvidence?.kind !== "literal") throw new Error("expected metadata evidence");
+  assert.equal(hit.matchEvidence.field, "description");
+  assert.ok(description.includes(hit.matchEvidence.text) && hit.matchEvidence.text.includes("MeAsUredMarker"));
+  assert.ok(hit.matchEvidence.text.length <= 160 && !/[\uD800-\uDFFF]/u.test(hit.matchEvidence.text));
+  const markdown = run("measuredmarker", { description: "[section](https://hidden.invalid) uses **MeAsUredMarker** data" }).matchEvidence;
+  assert.deepEqual(markdown, { kind: "literal", field: "description", text: "MeAsUredMarker" });
+  const pair = run("热图", { description: "Heatmap", tags: ["热图"], derivedTags: true, familyGroups: ["heatmap"] });
+  assert.equal(pair.matchEvidence?.kind, "inferred", "translated taxonomy labels are not source quotes");
+  assert.equal(run("heatmpa", { description: "Use a heatmap" }).matchEvidence?.kind, "inferred");
+  assert.equal(run("heatmap", { description: "heatmap" }, false).matchEvidence, undefined, "publication similarity is not ordinary search");
+  assert.deepEqual(run("opaque-test", { title: "also called opaque-test" }).matchEvidence, { kind: "literal", field: "templateId", text: "opaque-test" });
+  for (const catalog of [figureYa, modules]) {
+    const request = { query: "heatmap", exactQuery: "heatmap" };
+    const hits = await catalog.searchAll(request);
+    assert.ok(hits.length && hits.every(item => item.matchEvidence));
+    const browsed = await catalog.searchAll({ query: "", browse: true });
+    assert.ok(browsed.length && browsed.every(item => !item.matchEvidence));
+  }
+});

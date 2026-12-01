@@ -989,6 +989,7 @@ export class ModuleCatalogIndex {
           title: module.title,
           titleEn: module.titleEn,
           retrievalScore: request.browse ? 1 : evidence.score,
+          ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings,

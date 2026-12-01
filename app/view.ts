@@ -1,3 +1,4 @@
+import type { SearchMatchField } from "../src/types.ts";
 import { formatCatalogProse } from "../src/catalog-prose.ts";
 import { markdownPlainText, resolveFigureDescription } from "../src/figure-description.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -417,6 +418,11 @@ export function bindModalScrollLock(document: Document, dialog: HTMLDialogElemen
   }, { once: true });
 }
 
+const matchFields: Record<SearchMatchField, string> = {
+  templateId: "标识", title: "标题", titleEn: "英文标题", tags: "标签", description: "说明", scientificQuestion: "科学问题",
+  application: "应用场景", dataProfile: "数据需求", inputFiles: "输入文件", codeFiles: "代码文件", packages: "依赖包", visualProfile: "视觉特征",
+};
+
 export function openCandidateDetail(options: {
   document: Document;
   candidate: Candidate;
@@ -478,6 +484,15 @@ export function openCandidateDetail(options: {
     descriptionSection.prepend(question);
   }
   metadata.append(chips(document, candidateLabels(candidate), 3));
+  const evidence = candidate.matchEvidence;
+  const explanation = evidence?.kind === "literal" && typeof evidence.field === "string" && Object.hasOwn(matchFields, evidence.field) && typeof evidence.text === "string" && evidence.text
+    ? `${matchFields[evidence.field]}原文：${evidence.text}`
+    : evidence?.kind === "inferred" && typeof evidence.reason === "string" && evidence.reason ? `推断：${evidence.reason}` : undefined;
+  if (explanation) {
+    const section = element(document, "section", "detail-section match-evidence");
+    section.append(element(document, "h3", "detail-section-title", "匹配依据"), element(document, "p", "", explanation));
+    metadata.append(section);
+  }
   const scenario = element(document, "section", "detail-section");
   scenario.append(element(document, "h3", "detail-section-title", "应用场景"));
   scenario.append(renderMarkdown(document, formatCatalogProse(projection.application || "未单独记录。"), options.onOpenLink));

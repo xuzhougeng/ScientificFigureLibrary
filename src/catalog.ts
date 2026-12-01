@@ -415,6 +415,7 @@ export class CatalogIndex {
             ...(taxonomy
               ? {
                   // The reviewed groups and domains are searchable by their Chinese labels as well.
+                  derivedTags: true,
                   tags: [
                     ...taxonomy.groups.map((group) => PLOT_FAMILY_GROUPS.find((item) => item.id === group)?.label ?? group),
                     ...taxonomy.domains.map((domain) => DOMAINS.find((item) => item.id === domain)?.label ?? domain),
@@ -455,6 +456,7 @@ export class CatalogIndex {
           sourceLabel: "FigureYa",
           title: module.title,
           retrievalScore: request.browse ? 1 : evidence.score,
+          ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings,

@@ -329,6 +329,8 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
       });
       const localOnlyStructured = record(localOnlySearch.structuredContent);
       const localOnlyCandidates = records(localOnlyStructured.candidates);
+      assert.ok(localOnlyCandidates.length && localOnlyCandidates.every(item => record(item.matchEvidence).kind === "literal"));
+      assert.match(toolText(localOnlySearch), /MATCH_EVIDENCE: \{"kind":"literal"/u);
       assert.ok(localOnlyCandidates.length > 0);
       const sameSet = await client.callTool({
         name: "figure_library_search", arguments: {

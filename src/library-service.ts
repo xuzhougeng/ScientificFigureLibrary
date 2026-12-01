@@ -265,6 +265,7 @@ function candidateText(candidates: Array<TemplateCandidate & { candidateId: stri
       ...(candidate.materializationModes?.length
         ? [`   MATERIALIZATION_MODES: ${candidate.materializationModes.join(", ")}`]
         : []),
+      ...(candidate.matchEvidence ? [`   MATCH_EVIDENCE: ${JSON.stringify(candidate.matchEvidence)}`] : []),
       `   REASONS: ${candidate.reasons.join("; ") || "catalog metadata match"}`,
       ...(candidate.warnings.length
         ? [`   WARNINGS: ${candidate.warnings.join("; ")}`]
