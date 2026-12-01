@@ -45,7 +45,11 @@ test("host plugin manifests share version, skill, and MCP identity", () => {
   assert.equal((pkg.files as string[]).includes(".pi-plugin"), true);
   assert.equal((pkg.files as string[]).includes(".dsh-plugin"), true);
   assert.equal((pkg.files as string[]).includes("dist"), true);
-  assert.equal((pkg.bin as { "scientific-figure-library"?: string })["scientific-figure-library"], "dist/index.js");
+  // The shell name is short; existing launchers and npm installs keep their original identity.
+  assert.equal(pkg.name, "scientific-figure-library");
+  assert.deepEqual(pkg.bin, { sfl: "dist/index.js", "scientific-figure-library": "dist/index.js" });
+  const lock = readJson("package-lock.json").packages as Record<string, {bin?: unknown}>;
+  assert.deepEqual(lock[""]?.bin, pkg.bin);
   for (const keyword of ["pi", "pi-package", "pi-coding-agent", "dsh", "dsh-plugin", "deepseek-harness"]) {
     assert.equal((pkg.keywords as string[]).includes(keyword), true, keyword);
   }

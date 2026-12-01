@@ -25,6 +25,7 @@
   "homepage": "https://xuzhougeng.github.io/ScientificFigureLibrary/",
   "type": "module",
   "bin": {
+    "sfl": "dist/index.js",
     "scientific-figure-library": "dist/index.js"
   },
   "exports": {
