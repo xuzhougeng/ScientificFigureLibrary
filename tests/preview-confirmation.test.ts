@@ -29,7 +29,7 @@ function protocolError(code: string) {
 }
 
 function preparedStore() {
-  const store = new PreviewConfirmationStore();
+  const store = new PreviewConfirmationStore<{ presented: boolean }>();
   const state = {
     queryDigest: "query-revision",
     catalogRevision: "catalog-revision",
@@ -39,7 +39,7 @@ function preparedStore() {
   const resultSetId = store.registerResultSet({
     ...state,
     candidates: [{ providerId: LOCAL_LIBRARY_PROVIDER_ID, exactSelector: selector }],
-  });
+  }, { presented: false });
   return { store, state, resultSetId };
 }
 
@@ -148,4 +148,16 @@ test("cursors bind the query and catalog revision and all tokens die on restart"
     () => restarted.getReceipt(receipt.previewReceipt),
     protocolError("preview_required"),
   );
+});
+
+test("search presentation and pagination expire with the oldest confirmation result set", () => {
+  const { store, state, resultSetId } = preparedStore();
+  const cursor = store.createCursor({ resultSetId, ...state, offset: 0, limit: 1 });
+  for (let i = 1; i < 128; i++) store.registerResultSet({ ...state, candidates: [] });
+  assert.deepEqual(store.sessionForResultSet(resultSetId), { presented: false });
+  assert.equal(store.getResultSet(resultSetId).resultSetId, resultSetId);
+  store.registerResultSet({ ...state, candidates: [] });
+  assert.equal(store.sessionForResultSet(resultSetId), undefined);
+  assert.throws(() => store.getResultSet(resultSetId), protocolError("search_results_stale"));
+  assert.throws(() => store.resolveCursor(cursor), protocolError("search_results_stale"));
 });

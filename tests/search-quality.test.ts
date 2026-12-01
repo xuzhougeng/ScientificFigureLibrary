@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CatalogIndex } from "../src/catalog.ts";
-import { buildSearchIntent, normalizeSearchText, scoreSearchableTemplate } from "../src/search-ranking.ts";
+import { buildSearchIntent, normalizeSearchText, rankProviderCandidates, scoreSearchableTemplate } from "../src/search-ranking.ts";
 import { ModuleCatalogIndex } from "../src/module-catalog.ts";
 import { correctSearchTypos, SEARCH_CONCEPTS } from "../src/search-vocabulary.ts";
 import { DOMAIN_IDS } from "../src/domains.ts";
@@ -131,4 +131,18 @@ test("a declared group outranks a family word inside an identifier, and a serial
   assert.equal(dca.reasons.some((reason) => reason.includes("三维")), false, dca.reasons.join(" | "));
   const pca3d = (await figureYa.searchAll({ query: "PCA" })).find((hit) => hit.templateId === "FigureYa164PCA3D")!;
   assert.ok(pca3d.reasons.some((reason) => reason.includes("三维")), pca3d.reasons.join(" | "));
+});
+
+test("cross-provider ranking uses score, configured provider order and template ID before paging", () => {
+  const providers = [{ providerId: "z" }, { providerId: "a" }];
+  const hits = [
+    { providerId: "a", templateId: "w", retrievalScore: 9 },
+    { providerId: "z", templateId: "y", retrievalScore: 6 },
+    { providerId: "a", templateId: "u", retrievalScore: 6 },
+    { providerId: "z", templateId: "v", retrievalScore: 6 },
+  ];
+  const summarize = (ranked: typeof hits) => ranked.map(({ templateId, retrievalScore }) => [templateId, retrievalScore]);
+  assert.deepEqual(summarize(rankProviderCandidates(hits, providers)), [["w", 100], ["v", 67], ["y", 67], ["u", 67]]);
+  assert.deepEqual(summarize(rankProviderCandidates(hits, providers, true)), [["v", 1], ["y", 1], ["u", 1], ["w", 1]]);
+  assert.deepEqual(rankProviderCandidates([], providers), []);
 });

@@ -63,8 +63,9 @@ function candidateKey(providerId: string, selectorDigest: string) {
   return `${providerId}:${selectorDigest}`;
 }
 
-export class PreviewConfirmationStore {
-  private readonly resultSets = new Map<string, ResultSetState>();
+export class PreviewConfirmationStore<Session = unknown> {
+  // Session-owned presentation data and confirmation bindings must expire together.
+  private readonly resultSets = new Map<string, { binding: ResultSetState; session?: Session }>();
   private readonly cursors = new Map<string, CursorState>();
   private readonly challenges = new Map<string, ChallengeState>();
   private readonly receipts = new Map<string, ReceiptState>();
@@ -79,9 +80,9 @@ export class PreviewConfirmationStore {
       exactSelector: ExactTemplateSelector;
       alternateSelectors?: ExactTemplateSelector[];
     }>;
-  }) {
+  }, session?: Session) {
     const resultSetId = token("result");
-    this.resultSets.set(resultSetId, {
+    const binding = {
       resultSetId,
       queryDigest: input.queryDigest,
       catalogRevision: input.catalogRevision,
@@ -100,7 +101,8 @@ export class PreviewConfirmationStore {
           }),
         ),
       ),
-    });
+    };
+    this.resultSets.set(resultSetId, { binding, session });
     while (this.resultSets.size > 128) {
       const oldest = this.resultSets.keys().next().value as string | undefined;
       if (!oldest) break;
@@ -112,8 +114,12 @@ export class PreviewConfirmationStore {
     return resultSetId;
   }
 
+  sessionForResultSet(resultSetId: string): Session | undefined {
+    return this.resultSets.get(resultSetId)?.session;
+  }
+
   getResultSet(resultSetId: string) {
-    const state = this.resultSets.get(resultSetId);
+    const state = this.resultSets.get(resultSetId)?.binding;
     if (!state) {
       throw new PreviewProtocolError(
         "search_results_stale",
@@ -129,7 +135,7 @@ export class PreviewConfirmationStore {
     catalogRevision: string;
     libraryBindingDigest: string;
   }) {
-    const state = this.resultSets.get(input.resultSetId);
+    const state = this.resultSets.get(input.resultSetId)?.binding;
     if (!state) {
       throw new PreviewProtocolError(
         "search_results_stale",

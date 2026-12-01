@@ -2,7 +2,7 @@ import { markdownPlainText } from "./figure-description.ts";
 import { familyWords, PLOT_FAMILY_GROUPS, type PlotFamilyGroup } from "./plot-family-groups.ts";
 import { DOMAINS, type DomainId } from "./domains.ts";
 import { correctSearchTypos, SEARCH_CONCEPTS } from "./search-vocabulary.ts";
-import type { SearchRequest } from "./types.ts";
+import type { SearchRequest, TemplateCandidate } from "./types.ts";
 
 const STOP_WORDS = new Set([
   "a",
@@ -590,4 +590,24 @@ export function scoreSearchableTemplate(
     familyMatches,
     reasons: reasons.slice(0, 3),
   };
+}
+
+/** Merge independently scored providers into one ordered list, normalizing before pagination. */
+export function rankProviderCandidates<T extends Pick<TemplateCandidate, "templateId" | "providerId" | "retrievalScore">>(
+  candidates: readonly T[], providers: readonly { providerId: string }[], browse = false,
+) {
+  const order = new Map(providers.map(({ providerId }, index) => [providerId, index]));
+  const ranked = candidates.toSorted((left, right) => {
+    const score = browse ? 0 : right.retrievalScore - left.retrievalScore;
+    if (score) return score;
+    if (left.providerId !== right.providerId) {
+      return (order.get(left.providerId) ?? Number.MAX_SAFE_INTEGER) -
+        (order.get(right.providerId) ?? Number.MAX_SAFE_INTEGER);
+    }
+    return left.templateId.localeCompare(right.templateId);
+  });
+  const top = Math.max(ranked[0]?.retrievalScore ?? 1, 0.0001);
+  return ranked.map(candidate => ({
+    ...candidate, retrievalScore: browse ? 1 : Math.round((candidate.retrievalScore / top) * 100),
+  }));
 }
