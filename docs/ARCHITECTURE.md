@@ -36,6 +36,7 @@ flowchart TD
 | 本地授权与对外发布身份 | [本地 HTTP](../src/local/http.ts) 管 loopback、会话凭证、一次性入口、允许的操作及上传临时目录；GitHub 发布操作分别检查计划、账户、仓库和回执 | 进程可访问文件 ≠ 用户批准写入；本地会话、Provider 身份、GitHub 账号不是同一权限模型 |
 | 错误、重试和观测 | [tool-outcome](../src/tool-outcome.ts) 生成机器可读终态；[diagnostics](../src/diagnostics.ts) 管诊断导出；[process-log](../src/process-log.ts) 管用户提示与 stderr；网络截止时间、写锁争用和 plan 重放由各自操作控制 | 不给有写入副作用的调用加通用自动重试；不要向 MCP stdout 写日志或归档用户私有状态 |
 | UI 数据流与设计 | [搜索页解码](../app/search-result.ts) → [共享候选视图](../app/view.ts)；[MCP App](../app/main.ts) 负责宿主交接，[本地 Web](../app/local/main.ts) 负责管理流程；品牌源在 `design/brand`，Web/Swift 原生样式分别适配 | 私有预览元数据只描述图片，不覆盖候选身份；SwiftUI、Windows Go/WebView2 和 Linux 启动脚本不是三套后端 |
+| 审阅证据的含义 | [validation-state](../src/validation-state.ts) 是存储、Provider、服务及浏览器共用的三个独立维度。生命周期适配器把输入的资产 ID 解析到逻辑路径；存储层负责检查证据路径与当前 revision | 历史 `executionStatus: passed` 只说明绘图执行状态；不得据此推断上游流程通过或科学有效 |
 | 发行和测试 | [package.json](../package.json) 是版本源；[CI](CI.md) 组合锁文件、Node 测试、两个 Vite 页面、esbuild 后端及包门禁；[Skill](../skills/figure-library/SKILL.md) 是唯一宿主操作指南 | 构建产物、插件清单、私有 Node 和 no-node 安装包是特定目标的投影；包内 smoke 不能代替真实宿主验收 |
 
 ## 并行开发约定
@@ -44,6 +45,16 @@ flowchart TD
 2. 改领域定义和命令的 Agent 拥有相应领域文件；改入口/跨域组合的 Agent 单独认领组合根。UI 优先改展示和交互，不复制检索/授权规则。跨域变更点先协调，按明确路径提交。
 3. `npm run architecture:check` 防止产品源码初始化循环、后端反向导入 UI/开发代码、核心依赖外层适配器、浏览器经共享代码引入 Node 内置模块。CI 的 `npm test` 同时验证真实树和故意违反规则的小图；新增入口需解释依赖方向，不用豁免列表掩盖循环。
 4. 真正对外的格式、检索身份、历史库读取、缓存或宿主行为有变化时，先修改对应协议/契约测试。大文件本身不是提取新层的理由。
+
+## 不在 TypeScript 导入图内的边界
+
+| 实现/技术 | 与主体怎样连接 | 状态/验证边界 |
+|---|---|---|
+| [SwiftUI 模型](../desktop/macos/Sources/LibraryModel.swift)、[Backend](../desktop/macos/Sources/Backend.swift) | 原生模型 → 私有启动通道 / 子进程 → 本地 HTTP → 同一业务层 | 页面、选择及本机 Node 偏好可留在进程/系统偏好；不可据此确认 Library 写入。Swift 编译、签名及窗口不能用 tsc 替代 |
+| [Go/WebView2 外壳](../desktop/windows/shell/main.go)、[Windows 启动脚本](../desktop/windows/Launch-SFL.ps1)、[Linux 启动脚本](../desktop/linux/Launch-SFL.sh) | 外壳/脚本选择运行时并管理本地进程 → 受限 HTTP 页面 | 区分启动记录、进程退出和网页状态；Go 解析测试、安装器验收、窗口中的人工操作是不同层次 |
+| [Pi](../.pi-plugin/extension.js)、[dsh](../.dsh-plugin/index.js)、其他宿主清单 | 包定位与宿主启动契约 → MCP stdio；按宿主能力加载唯一 Skill | 保留变量替换、cwd、清单布局的真实差异。不为每个宿主维护一套业务规则 |
+| [资源快照](../assets)、[生成/校验脚本](../scripts)、[品牌源](../design/brand)、[静态站点](../docs/index.html) | 快照/清单、说明、品牌资产 → 构建、分发或示例站点；Vite 生成两份独立 HTML，esbuild 生成 Node 入口 | 已安装快照、在线来源、权威本地 Release 不可互换；站点不是第三个管理后端 |
+| [验证工作流](../.github/workflows/ci.yml)、[包验证](../.github/workflows/package-validation.yml)、[发布](../.github/workflows/release.yml)、[评论机器人](COMMENT_BOT.md) | 工作流显式调用本地脚本或受限 GitHub 接口，不属于客户端依赖 | CI 验证与远端发布的授权不同；机器人权限、真实宿主登录与账户秘密不通过客户端测试模拟证明 |
 
 ## 容易混淆的实现
 
