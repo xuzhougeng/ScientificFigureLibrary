@@ -105,7 +105,7 @@ export interface OfficialOpenFigureSnapshotRefV1 {
   directory: string;
   generatedAt: string | null;
   payloadCommit: string | null;
-  /** Absent on snapshots written before 0.9.4, which were all "bundled". */
+  /** Absent on snapshots written before 0.10.0, which were all "bundled". */
   previewDelivery?: OfficialOpenFigurePreviewDelivery;
 }
 

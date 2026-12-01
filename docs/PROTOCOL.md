@@ -108,10 +108,10 @@ materialize an exact result.
 > described, previewed, or newly materialized, but already materialized
 > projects are not deleted.
 >
-> **Open Figure preview channels (0.9.4 client):** the client and publisher
+> **Open Figure preview channels (0.10.0 client):** the client and publisher
 > support two signed manifests on the feed branch. The on-demand channel exists
 > only after the content repository's publish workflow copies it; until then the
-> live feed has the bundled channel alone and 0.9.4 clients use it. Both
+> live feed has the bundled channel alone and 0.10.0 clients use it. Both
 > channels share one sequence counter and one byte-identical
 > `module-catalog.json`, so `catalogSha256`, exact selectors and preview
 > confirmation do not depend on the channel.
@@ -120,7 +120,7 @@ materialize an exact result.
 > channel. `current-on-demand/source-manifest.json` names
 > `module-thumbnails.zip` with thumbnails only, and the same snapshot commit
 > also holds every preview and thumbnail as a loose file at its Catalog path
-> under `snapshots/<sequence>/`. A 0.9.4 client prefers the on-demand channel:
+> under `snapshots/<sequence>/`. A 0.10.0 client prefers the on-demand channel:
 > it stores the thumbnails locally, writes a `preview-downloads.json` whose
 > repository, commit and prefix come only from the signed manifest's payload
 > URLs, and downloads a primary preview when it is first shown, accepting it

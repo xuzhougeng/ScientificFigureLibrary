@@ -65,7 +65,7 @@ export function diffModuleIds(previousIds, nextIds, previousTombstones = []) {
 //   It stops advancing (freezes) once that archive would exceed the client limits, so those clients
 //   stay on their last good snapshot instead of failing.
 // - current-on-demand/: thumbnails only in module-thumbnails.zip; every preview and thumbnail is also
-//   committed loose under snapshots/<sequence>/ and fetched per file by clients >= 0.9.4.
+//   committed loose under snapshots/<sequence>/ and fetched per file by clients >= 0.10.0.
 export const BUNDLED_ARCHIVE = "module-previews.zip";
 export const ON_DEMAND_ARCHIVE = "module-thumbnails.zip";
 export const BUNDLED_CHANNEL_DIR = "current";
