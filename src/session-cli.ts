@@ -1,3 +1,4 @@
+import { CLI_NAME } from "./version.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,9 +8,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createLibraryService } from "./library-service.ts";
 import { CliCoreOperationError, createCliCore } from "./service/cli-core.ts";
 
-const HELP = `Usage: scientific-figure-library session
-       scientific-figure-library session --list
-       scientific-figure-library session --help <operation>
+const HELP = `Usage: ${CLI_NAME} session
+       ${CLI_NAME} session --list
+       ${CLI_NAME} session --help <operation>
 
 Keep this process open for a multi-step Agent workflow (UTF-8 JSON Lines over stdin/stdout).
 Send {"id":1,"op":"help"} to list operations, or {"id":2,"op":"help","args":{"op":"preview"}} for a schema.
@@ -108,7 +109,7 @@ export async function runSessionCli(args: string[]) {
       } finally { await service.close(); }
       return;
     }
-    await send(process.stdout, failure(null, "invalid_arguments", "Usage: scientific-figure-library session [--help]"));
+    await send(process.stdout, failure(null, "invalid_arguments", `Usage: ${CLI_NAME} session [--help]`));
     process.exitCode = 2;
     return;
   }

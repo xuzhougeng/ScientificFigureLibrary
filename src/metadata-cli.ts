@@ -1,20 +1,21 @@
+import { CLI_NAME } from "./version.ts";
 import { createReadStream } from "node:fs";
 import { parseArgs } from "node:util";
 import { createLibraryService, MetadataSearchInput } from "./library-service.ts";
 import { assertExactTemplateSelector } from "./providers.ts";
 import type { ExactTemplateSelector } from "./types.ts";
 
-const SEARCH_HELP = `Usage: scientific-figure-library search <query> [--limit N] [--json]
+const SEARCH_HELP = `Usage: ${CLI_NAME} search <query> [--limit N] [--json]
 
 Search the configured sources for figure metadata (default 6, maximum 12).
 Quote multiword queries; use -- before a query starting with a dash.
 Output is JSON by default. Each candidate has a sourceLabel and a complete ref.
 Pass the chosen ref, not its title, template ID or rank, to describe.`;
-const DESCRIBE_HELP = `Usage: scientific-figure-library describe --ref-file <path|-> [--json]
+const DESCRIBE_HELP = `Usage: ${CLI_NAME} describe --ref-file <path|-> [--json]
 
 Read metadata for exactly one version; no fallback to latest or a namesake.
 Supply one candidate's unchanged ref object as UTF-8 JSON. Use - for stdin.
-Example: scientific-figure-library describe --ref-file "selected ref.json"
+Example: ${CLI_NAME} describe --ref-file "selected ref.json"
 This command does not fetch or confirm an image, materialize files or run code.`;
 
 class InputError extends Error {
@@ -89,12 +90,12 @@ async function parse(command: Command, args: string[]): Promise<Request> {
     });
     if (values.help) return { kind: "help", text: DESCRIBE_HELP };
     if (!values["ref-file"] || tokens.filter(t => t.kind === "option" && t.name === "ref-file").length !== 1) {
-      throw new InputError("invalid_arguments", "Use describe --ref-file <path|-> with exactly one chosen candidate's ref object.");
+      throw new InputError("invalid_arguments", `Use ${CLI_NAME} describe --ref-file <path|-> with exactly one chosen candidate's ref object.`);
     }
     return { kind: "describe", ref: await readRef(values["ref-file"]) };
   } catch (error) {
     if (error instanceof InputError) throw error;
-    throw new InputError("invalid_arguments", `Invalid ${command} arguments. See scientific-figure-library ${command} --help.`);
+    throw new InputError("invalid_arguments", `Invalid ${command} arguments. See ${CLI_NAME} ${command} --help.`);
   }
 }
 

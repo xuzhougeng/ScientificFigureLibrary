@@ -73,10 +73,20 @@ test("shell CLI distinguishes empty results, invalid inputs and operational fail
     const out = run([...args], input).json(exitCode);
     assert.equal(out.schema, "figure-library.cli.error.v1");
     assert.equal(out.error.code, code);
+    if (args[0] === "serach") assert.match(out.error.message, /Run sfl --help/u);
   }
   const help = run(["--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /MCP server over stdio/u);
-  assert.match(help.stdout, /search <query>/u);
-  assert.match(run(["describe", "--help"]).stdout, /candidate's unchanged ref/u);
+  assert.match(help.stdout, /^  sfl search <query>/mu);
+  for (const command of ["search", "describe", "session"]) {
+    const out = run([command, "--help"]);
+    assert.equal(out.status, 0);
+    assert.match(out.stdout, new RegExp("^Usage: sfl " + command + "\\b", "m"));
+    if (command === "describe") {
+      assert.match(out.stdout, /candidate's unchanged ref/u);
+      assert.match(out.stdout, /^Example: sfl describe --ref-file/mu);
+    }
+  }
+  assert.match(run(["session", "--not-an-option"]).json(2).error.message, /^Usage: sfl session/u);
 });

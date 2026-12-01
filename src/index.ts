@@ -1,7 +1,7 @@
 import process from "node:process";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./server.ts";
-import { VERSION } from "./version.ts";
+import { CLI_NAME, VERSION } from "./version.ts";
 import { launchLocalClient } from "./local/launch.ts";
 import { runMetadataCli, writeCliError } from "./metadata-cli.ts";
 import { runSessionCli } from "./session-cli.ts";
@@ -19,15 +19,15 @@ if (command === "search" || command === "describe") {
   console.log(`Scientific Figure Library ${VERSION}
 
 Usage:
-  scientific-figure-library                            Start the MCP server over stdio
-  scientific-figure-library search <query> [--limit N] [--json]
-  scientific-figure-library describe --ref-file <path|-> [--json]
-  scientific-figure-library session                    Use core library operations over JSON Lines
-  scientific-figure-library --local [--no-open]        Start the local library client
-  scientific-figure-library --local --stdio            Start the local client with MCP
+  ${CLI_NAME}                          Start the MCP server over stdio
+  ${CLI_NAME} search <query> [--limit N] [--json]
+  ${CLI_NAME} describe --ref-file <path|-> [--json]
+  ${CLI_NAME} session                  Use core library operations over JSON Lines
+  ${CLI_NAME} --local [--no-open]      Start the local library client
+  ${CLI_NAME} --local --stdio          Start the local client with MCP
 
 search and describe return metadata as JSON without an MCP host.
-Use <command> --help for inputs. With no arguments stdout is reserved for MCP.`);
+Use ${CLI_NAME} <command> --help for inputs. With no arguments stdout is reserved for MCP.`);
 } else if (command === "--version" || (local && args.includes("--version"))) {
   console.log(VERSION);
 } else if (local || !args.length || (command === "--stdio" && !rest.length)) {
@@ -42,5 +42,5 @@ Use <command> --help for inputs. With no arguments stdout is reserved for MCP.`)
     process.exitCode = 1;
   }
 } else {
-  writeCliError("invalid_arguments", "Unknown command or option. Run scientific-figure-library --help.", 2);
+  writeCliError("invalid_arguments", `Unknown command or option. Run ${CLI_NAME} --help.`, 2);
 }
