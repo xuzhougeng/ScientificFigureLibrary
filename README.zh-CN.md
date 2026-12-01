@@ -18,6 +18,7 @@ Scientific Figure Library（SFL）是**保存在本机的科学图与代码知�
 | --- | --- |
 | 看图、收藏参考，或保存自己的图片和代码 | [安装本地客户端](docs/INSTALL_LOCAL.md)，选择对应系统的标准包，已内置 Node，不需要安装 Agent 或配置 MCP。 |
 | 在 Claude、Codex、Pi 等工具中找图、复用模板 | 已安装客户端：打开「连接外部工具」，选择自己的宿主并复制配置。未安装客户端：[按宿主接入](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#connect-a-coding-agent)。同一个宿主只需选一种接入方式。 |
+| Agent 只能调用终端，不能配置 MCP | 用[本次源码构建或新打的本地安装包](docs/QUICKSTART.md#shell-only-agent)，运行 `scientific-figure-library search "火山图" --limit 3 --json`，再用返回的精确引用调用 `describe` 查详情。不需要 MCP 会话；原版 0.10.0 不含这两个子命令。 |
 
 图库目录由你指定。将审阅好的版本发布到本地图库，不等于上传 GitHub；把某一份模板保存到项目，是另一次需要确认的操作。
 

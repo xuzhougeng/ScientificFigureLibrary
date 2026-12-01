@@ -9,6 +9,25 @@ Use the connected SFL tools and one user-selected global Library. The MCP App
 is optional: ordinary MCP tools can supply guidance, candidate thumbnails,
 pagination, exact previews, and materialization without loading App HTML.
 
+**If the host can only run shell commands:** check
+`scientific-figure-library --help` for `search` and `describe` before trying
+them (the original 0.10.0 release lacks these commands). Run
+`scientific-figure-library search "QUERY" --limit 3 --json` to find metadata.
+Parse the successful JSON from stdout: a search has `candidates` (possibly
+empty); describe returns `item`. Exit 2 means bad arguments or reference
+format, exit 1 an operational failure. Read `error.code` and `error.message`
+from the JSON on stdout, not from stderr (extra diagnostics only); never
+treat failure as no matches. For a candidate you need to inspect, pass **only its complete `ref` object**
+(`providerId` and unchanged `exactSelector`) as UTF-8 JSON to
+`scientific-figure-library describe --ref-file - --json` on stdin, or use
+`--ref-file "path to ref.json"`. Do not reconstruct identity from a title,
+rank or template ID. Literal match evidence quotes catalog text; inferred
+evidence is a retrieval explanation, not a quotation or validation result.
+These two commands do not display or confirm an exact image, grant permission
+to materialize, or run code. Do not pass MCP session IDs, cursors or receipts
+between processes. If the task requires images or writes, use the local app
+or an MCP-capable host rather than claiming the CLI completed it.
+
 For network problems, use `figure_library_network_status` to inspect this MCP
 process's same-user/machine loopback HTTP proxy setting and
 `figure_library_network_test` for a bounded check of the fixed SFL GitHub

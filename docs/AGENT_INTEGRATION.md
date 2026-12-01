@@ -1,11 +1,11 @@
 # 外部 Agent 接入方案
 
-状态：2026-09-15，第一阶段已在开发代码中实现；未发布，真实宿主验收待完成。
+本文描述当前源码中的接入方式，不代表所有目标宿主都已通过验收。下述 shell 子命令需使用含该功能的构建，原版 0.10.0 不含此入口。
 当前工具参数与确认契约见 [PROTOCOL](PROTOCOL.md)，安装见 [QUICKSTART](QUICKSTART.md)。
 
 ## 1. 目标与职责
 
-**SFL 是本地图片—代码知识库客户端，以 MCP 和一个核心 Skill 向外部 CLI/Desktop 提供候选图片列表及资产使用能力。**
+**SFL 是本地图片—代码知识库客户端。支持 MCP 的宿主通过 MCP 和一个核心 Skill 使用图库；只能调用终端的 Agent 可用一次性 CLI 检索和读取精确版本的元数据。**
 
 目标宿主包括 zcode、WorkBuddy、Claude Desktop、Codex Desktop、Wisp Science、Pi、DeepSeek Harness (dsh) 等。
 本地客户端采用 macOS 原生 SwiftUI、Windows / Linux Node 服务与本地 Web 页面，详见
@@ -17,6 +17,8 @@
 flowchart TB
     Host[外部 Agent 宿主] --> Skill[一个核心 Skill：调用指导]
     Host --> MCP[MCP：图库工具与资源]
+    Host --> CLI[无 MCP：search / describe]
+    CLI --> Core
     MCP --> Core[图库能力：检索、图片、精确身份、材料化]
     Core --> Library[用户选择的全局 Library 与 Provider]
     Host --> Native[宿主自己的图片展示与选择]
@@ -44,10 +46,21 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 | 精确看图与确认 | 复用 `figure_library_preview_exact_headless` 和 `figure_library_confirm_selection_headless` |
 | 材料化 | 复用 receipt、plan/apply、过期状态检查及重放语义 |
 | 本地客户端与内置运行时 | macOS SwiftUI、Windows Node/Web 及随包运行时已确定为下一阶段方向，尚未实现；当前插件仍需可调用的 Node.js 22+ |
-| 独立 Web 入口与 MCP App 精简 | 当前已有 MCP App 界面，尚未拆出独立网页入口或完成精简；MCP URI 不能直接充当浏览器 URL |
+| 本地 Web 与 MCP App | 本地网页由本机服务提供；MCP App 是面向支持宿主的可选候选界面。MCP URI 不能直接充当浏览器 URL |
 
 接口分别位于 [guidance.ts](../src/guidance.ts)、[candidate-images.ts](../src/candidate-images.ts)
 和 [server.ts](../src/server.ts)。服务初始化说明提示宿主先读取核心 Skill。
+
+### 只有 shell，没有 MCP
+
+先看 `scientific-figure-library --help` 是否列出 `search` 和 `describe`。
+缺少时使用[本次源码构建或本地 tgz 安装](QUICKSTART.md#shell-only-agent)；
+不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
+
+- `search "火山图" --limit 3 --json` 适合宿主列出候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
+- `describe --ref-file "C:\SFL work\ref.json" --json` 在新的进程里按该引用读取同一精确版本。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
+- 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 含正常零结果，2 表示参数或引用格式错误，1 表示运行/来源等失败。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
+- 这条路径只解决**找条目、查元数据**；不启动本地 Web 服务，不提供持久会话，不接受跨进程的 `candidateId`、游标或预览凭证。看精确图片、确认、Plan/Apply 或发布仍走本地客户端或 MCP 的原有流程。不要把命令返回的结构化描述当作已看图。
 
 ## 3. 一个核心 Skill，多种加载方式
 
@@ -63,7 +76,7 @@ MCP Resources 可以传递文本或二进制内容，如何纳入模型上下文
 返回 Skill 文本不等于自动安装或激活宿主原生 Skill。
 [MCP Resources 规范](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)
 
-## 4. 宿主中的选图流程
+## 4. MCP 宿主中的选图流程
 
 1. 读取指导并检查 Library 状态；首次绑定仍按用户明确指定的目录走 Plan/Apply。
 2. Agent 根据用户需求搜索，保留 `resultSetId`、`candidateId`、`providerId` 和 `exactSelector`。

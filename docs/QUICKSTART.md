@@ -18,6 +18,9 @@ machine can use the same explicitly bound Library; neither executes plotting cod
 
 ## Connect a coding agent
 
+- **Shell access only?** Use [the one-shot metadata CLI](#shell-only-agent) for
+  search and exact description. Use MCP or the local app when you need images,
+  confirmation or materialization.
 - **Already have the local app?** Open **连接外部工具**, select your host and
   copy its configuration. Keep the installed app in place: the host starts
   its own server using those executable paths. Restart the host and go to
@@ -29,6 +32,80 @@ machine can use the same explicitly bound Library; neither executes plotting cod
   [release assets](https://github.com/xuzhougeng/ScientificFigureLibrary/releases)
   or build it as shown below. A plugin and a bare MCP configuration in the
   same host expose duplicate tools.
+
+## Shell-only agent
+
+This path needs Node.js 22+ in the environment **where the agent runs**. Use
+the checkout containing the new commands, or a local npm tarball built from it.
+The original 0.10.0 release does not include them. Don't assume an installed
+version or `npm latest` has the commands: check that `--help` lists **both
+search and describe**. With no subcommand the executable starts stdio MCP
+and waits for a host; `--local` still starts the local client.
+
+**From this source checkout** (PowerShell 7, from the repository root):
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+$entry = (Resolve-Path '.\dist\index.js').Path
+node "$entry" --help
+node "$entry" search "volcano plot" --limit 3 --json
+```
+
+**To install a freshly built tarball** without replacing another host's
+binary, have the packager run `npm run package:npm` in this checkout. Copy the
+resulting tarball to the agent's machine. From that checkout you can resolve
+the exact path as below; if you received a copy, set `$tgz` to the quoted
+absolute path of that file instead. The filename alone does not identify the build.
+
+```powershell
+$pkg = Get-Content -Raw '.\package.json' | ConvertFrom-Json
+$tgz = (Resolve-Path -LiteralPath ".\release\$($pkg.name)-$($pkg.version).tgz").Path
+$prefix = Join-Path $HOME 'SFL agent tools'
+npm.cmd install --prefix "$prefix" --no-save "$tgz"
+$sfl = Join-Path $prefix 'node_modules\.bin\scientific-figure-library.cmd'
+& $sfl --help
+```
+
+On macOS/Linux, use `npm install --prefix "$HOME/sfl-agent-tools" --no-save "/path/to/the-built-package.tgz"`
+and `"$HOME/sfl-agent-tools/node_modules/.bin/scientific-figure-library" --help`.
+No background server, npm global install or new desktop window is required.
+
+**Search, then describe.** A successful command writes one UTF-8 JSON document
+to stdout by default (`--json` is optional). `figure-library.cli.search.v1`
+contains `query`, `total`, `candidates` and `sources`. Each candidate has
+`title`, `templateId`, `sourceLabel` and a `ref` with **both** `providerId`
+and `exactSelector`; when available, `matchEvidence` explains why it matched.
+Pass just the `ref` to describe, **not** the whole candidate or result.
+
+```powershell
+# PowerShell 7, using the installed $sfl above. From source, use node "$entry"
+# in place of & $sfl. Set native output and stdin encoding before non-ASCII JSON.
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$lines = & $sfl search "火山图" --limit 3 --json
+$status = $LASTEXITCODE
+$found = ($lines -join [Environment]::NewLine) | ConvertFrom-Json -Depth 100
+if ($status -ne 0) { throw "$($found.error.code): $($found.error.message)" }
+if ($found.candidates.Count -gt 0) {
+    # Inspect the first match in this example, not an approval to use it.
+    $refJson = $found.candidates[0].ref | ConvertTo-Json -Compress -Depth 100
+    $refJson | & $sfl describe --ref-file - --json
+}
+```
+
+A caller that already has the reference as a UTF-8 JSON file can instead run
+`scientific-figure-library describe --ref-file "C:\SFL work\ref.json" --json`.
+The result is `figure-library.cli.describe.v1` with an `item` describing
+that exact asset and its `item.ref`. If the source or version is unavailable,
+report the failure; don't silently substitute another record with the same title.
+
+Exit **0** means success, including an empty `candidates` array. Exit **2**
+means invalid arguments or reference format; exit **1** means an operational
+failure (e.g. source/asset unavailable). On failure, read the single JSON
+document on stdout: it has a `schema` and an `error` object with `code` and
+`message`. Stderr is only for additional diagnostics; keep it separate
+from stdout. These commands return metadata,
+not images, a reusable MCP cursor, a preview receipt, or a materialization plan.
 
 ## From source
 
