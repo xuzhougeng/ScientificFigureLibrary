@@ -1,3 +1,4 @@
+import { replaceSourcePackFile, withSourcePackWriteLock } from "./source-pack-cache.ts";
 import { gitBlobSha1 } from "./git-blob.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -355,42 +356,6 @@ function sourcePackEntry(module: FigureYaModule, identity: { sha256: string; git
   };
 }
 
-async function atomicWriteFile(file: string, bytes: Uint8Array | string) {
-  const temporary = `${file}.tmp-${randomUUID()}`;
-  await fs.writeFile(temporary, bytes, { flag: "wx" });
-  try {
-    try {
-      await fs.rename(temporary, file);
-    } catch (error) {
-      // Windows cannot rename over an existing manifest. The destination is
-      // cache metadata, so replace it explicitly before retrying the move.
-      if (process.platform !== "win32" || !["EEXIST", "EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      await fs.rm(file, { force: true });
-      await fs.rename(temporary, file);
-    }
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function acquireSourcePackLock(lockDirectory: string) {
-  await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
-  const started = Date.now();
-  while (true) {
-    try {
-      await fs.mkdir(lockDirectory);
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() - started > 30_000) {
-        throw new Error(`FigureYa Source Pack is busy: ${lockDirectory}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
-
 async function persistFigureYaCache(
   root: string,
   catalog: FigureYaCatalog,
@@ -399,9 +364,7 @@ async function persistFigureYaCache(
   identity: { sha256: string; gitBlobSha1: string },
 ) {
   const directory = path.resolve(root);
-  const lockDirectory = path.join(path.resolve(directory, "..", ".."), "locks", "figureya-source-pack");
-  await acquireSourcePackLock(lockDirectory);
-  try {
+  return withSourcePackWriteLock(directory, "figureya", async () => {
     await fs.mkdir(directory, { recursive: true });
     const manifestPath = path.join(directory, "figureya-source-pack.manifest.json");
     let manifest: SourcePackManifest;
@@ -452,7 +415,7 @@ async function persistFigureYaCache(
       verifyArchive(module, existing, entry);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      await atomicWriteFile(archivePath, bytes);
+      await replaceSourcePackFile(archivePath, bytes);
     }
 
     if (!existingEntry) {
@@ -461,7 +424,7 @@ async function persistFigureYaCache(
         schema: "figure-library.source-pack.v2",
         archives: [...manifest.archives, entry].sort((left, right) => left.moduleId.localeCompare(right.moduleId)),
       };
-      await atomicWriteFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      await replaceSourcePackFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
 
     const cacheRoot = path.join(directory, "templates", module.moduleId);
@@ -495,9 +458,7 @@ async function persistFigureYaCache(
       }
     }
     return { archivePath, templateCachePath: cacheRoot };
-  } finally {
-    await fs.rm(lockDirectory, { recursive: true, force: true }).catch(() => undefined);
-  }
+  });
 }
 
 function archiveUrls(catalog: FigureYaCatalog, moduleId: string) {
