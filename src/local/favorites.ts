@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assertExactTemplateSelector, exactSelectorDigest } from "../providers.ts";
-import { providerSourcePaths } from "../provider-sources.ts";
+import { userStatePaths } from "../user-state-paths.ts";
 import type { ExactTemplateSelector, TemplateCandidate } from "../types.ts";
 
 const schema = "figure-library.favorite.v1";
@@ -35,7 +35,7 @@ function parse(value: unknown): Favorite {
  */
 export class FavoriteStore {
   readonly directory: string;
-  constructor(directory = path.join(providerSourcePaths().configRoot, "favorites")) {
+  constructor(directory = userStatePaths().config("favorites")) {
     this.directory = directory;
   }
   private file(id: string) { return path.join(this.directory, `${idSchema.parse(id)}.json`); }

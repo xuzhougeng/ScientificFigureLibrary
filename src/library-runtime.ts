@@ -1,3 +1,4 @@
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
@@ -207,21 +208,8 @@ export interface LibraryBindingRuntimeContext {
   environmentOverrideRoot?: string;
 }
 
-export function defaultLibraryLocatorPath(options: {
-  platform?: NodeJS.Platform;
-  env?: Environment;
-  homedir?: string;
-} = {}) {
-  const platform = options.platform ?? process.platform;
-  const environment = options.env ?? process.env;
-  const home = options.homedir ?? os.homedir();
-  const implementation = pathImplementation(platform);
-  if (platform === "win32") {
-    const appData = environment.APPDATA?.trim() || implementation.join(home, "AppData", "Roaming");
-    return implementation.join(appData, "ScientificFigureLibrary", "locator.json");
-  }
-  const configHome = environment.XDG_CONFIG_HOME?.trim() || implementation.join(home, ".config");
-  return implementation.join(configHome, "scientific-figure-library", "locator.json");
+export function defaultLibraryLocatorPath(options: UserStatePathOptions = {}) {
+  return userStatePaths(options).config("locator.json");
 }
 
 export function legacyDefaultLibraryRoot(options: {

@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { userStatePaths } from "./user-state-paths.ts";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -32,14 +32,7 @@ let testOverride = false;
 const defaults: NetworkAccessSettings = { schema: NETWORK_ACCESS_SCHEMA, useSystemProxy: false, httpsProxy: "" };
 const revisionOf = (value: NetworkAccessSettings) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function configRoot() {
-  if (process.platform === "win32") {
-    return path.join(process.env.APPDATA?.trim() || path.join(os.homedir(), "AppData", "Roaming"), "ScientificFigureLibrary");
-  }
-  return path.join(process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config"), "scientific-figure-library");
-}
-
-export function networkAccessFile(root = configRoot()) {
+export function networkAccessFile(root = userStatePaths().config()) {
   return path.join(root, "network-access.json");
 }
 

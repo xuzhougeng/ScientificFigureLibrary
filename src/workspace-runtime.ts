@@ -3,7 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.ts";
-import { defaultLibraryLocatorPath } from "./library-runtime.ts";
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 
 export const WORKSPACE_LOCATOR_SCHEMA = "figure-library.workspace-locator.v1" as const;
 export const WORKSPACE_BINDING_PLAN_SCHEMA = "figure-library.workspace-binding-plan.v1" as const;
@@ -91,21 +91,8 @@ async function atomicWriteJson(file: string, value: unknown) {
   await fs.rename(temporary, file);
 }
 
-export function defaultWorkspaceLocatorPath(options: {
-  platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
-  homedir?: string;
-} = {}) {
-  return path.join(
-    path.dirname(
-      defaultLibraryLocatorPath({
-        platform: options.platform,
-        env: options.env,
-        homedir: options.homedir,
-      }),
-    ),
-    "workspace-locator.json",
-  );
+export function defaultWorkspaceLocatorPath(options: UserStatePathOptions = {}) {
+  return userStatePaths(options).config("workspace-locator.json");
 }
 
 function validateWorkspaceLocator(value: unknown): WorkspaceLocatorV1 {

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
-import path from "node:path";
+import { userStatePaths } from "./user-state-paths.ts";
 import { randomUUID } from "node:crypto";
-import { networkAccessFile, withConfigLock } from "./network-access.ts";
+import { withConfigLock } from "./network-access.ts";
 import { createClientUpdateChecker, isNewerStableVersion, RELEASES_URL } from "./local/updates.ts";
 import { VERSION } from "./version.ts";
 
@@ -16,7 +16,7 @@ export type McpUpdateStatus = {
   cachePersisted?: boolean; cachePersistenceError?: string;
 };
 
-function cacheFile() { return path.join(path.dirname(networkAccessFile()), "mcp-update-cache.json"); }
+function cacheFile() { return userStatePaths().config("mcp-update-cache.json"); }
 function parseCache(raw: unknown): Cache | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const value = raw as Partial<Cache>;

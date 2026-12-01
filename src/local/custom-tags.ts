@@ -6,7 +6,7 @@ import { z } from "zod";
 import { canonicalJson } from "../canonical-json.ts";
 import { withCrossRuntimeWriteLock } from "../cross-runtime-lock.ts";
 import type { LibraryRuntimeSnapshot } from "../library-runtime.ts";
-import { providerSourcePaths } from "../provider-sources.ts";
+import { userStatePaths } from "../user-state-paths.ts";
 
 const SCHEMA = "figure-library.custom-tags.v1";
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -30,7 +30,7 @@ export class CustomTagStore {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly current: () => Promise<LibraryRuntimeSnapshot>;
   private readonly directory: string;
-  constructor(current: () => Promise<LibraryRuntimeSnapshot>, directory = path.join(providerSourcePaths().configRoot, "custom-tags")) {
+  constructor(current: () => Promise<LibraryRuntimeSnapshot>, directory = userStatePaths().config("custom-tags")) {
     this.current = current; this.directory = directory;
   }
   file(libraryId: string) { return path.join(this.directory, `${createHash("sha256").update(libraryId).digest("hex")}.json`); }

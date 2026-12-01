@@ -1,3 +1,4 @@
+import { userStatePaths } from "./user-state-paths.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -1681,17 +1682,6 @@ async function buildCatalogPlan(
   return { plan, files };
 }
 
-function defaultReceiptDirectory() {
-  if (process.platform === "win32") {
-    const root = process.env.LOCALAPPDATA?.trim();
-    return root
-      ? path.join(root, "ScientificFigureLibrary", "github-publication-receipts")
-      : path.join(os.homedir(), "AppData", "Local", "ScientificFigureLibrary", "github-publication-receipts");
-  }
-  const root = process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), ".local", "share");
-  return path.join(root, "scientific-figure-library", "github-publication-receipts");
-}
-
 async function readReceipt(receiptDirectory: string, operationId: string) {
   const filePath = path.join(receiptDirectory, `${sha256(operationId)}.json`);
   let value: unknown;
@@ -1964,7 +1954,7 @@ export class GitHubPublicationService {
 
   constructor(options: { ghRunner?: GhRunner; receiptDirectory?: string; now?: () => Date } = {}) {
     this.#runner = options.ghRunner ?? createGhCliRunner();
-    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? defaultReceiptDirectory());
+    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? userStatePaths().data("github-publication-receipts"));
     this.#now = options.now ?? (() => new Date());
   }
 

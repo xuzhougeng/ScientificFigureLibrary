@@ -5,7 +5,7 @@ import { canonicalJson } from "./canonical-json.ts";
 import type { MutableProviderRegistry } from "./provider-registry.ts";
 import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID } from "./providers.ts";
 import { COMMUNITY_PROVIDER_ID } from "./public-catalog-provider.ts";
-import { providerSourcePaths } from "./provider-sources.ts";
+import { userStatePaths } from "./user-state-paths.ts";
 
 export const BUNDLED_PROVIDER_PREFERENCES_SCHEMA = "figure-library.bundled-provider-preferences.v1" as const;
 export const BUNDLED_PROVIDER_CHANGE_PLAN_SCHEMA = "figure-library.bundled-provider-change-plan.v1" as const;
@@ -22,7 +22,7 @@ export function isRemovableBundledProviderId(value: string) {
   return REMOVABLE_BUNDLED_PROVIDER_IDS.has(value);
 }
 
-export function bundledPreferencesFile(configRoot = providerSourcePaths().configRoot) {
+export function bundledPreferencesFile(configRoot = userStatePaths().config()) {
   return path.join(configRoot, "bundled-provider-preferences.json");
 }
 

@@ -1,6 +1,6 @@
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { withCrossRuntimeWriteLock } from "./cross-runtime-lock.ts";
@@ -70,8 +70,6 @@ function validateCompletePersonalCatalog(
   }
   return entries;
 }
-
-type Environment = Readonly<Record<string, string | undefined>>;
 
 function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
@@ -173,41 +171,15 @@ export interface ProviderSourcePaths {
   dataRoot: string;
 }
 
-export function providerSourcePaths(options: {
-  platform?: NodeJS.Platform;
-  env?: Environment;
-  homedir?: string;
+export function providerSourcePaths(options: UserStatePathOptions & {
   registryFile?: string;
   dataRoot?: string;
 } = {}): ProviderSourcePaths {
-  const platform = options.platform ?? process.platform;
-  const environment = options.env ?? process.env;
-  const home = options.homedir ?? os.homedir();
-  const implementation = platform === "win32" ? path.win32 : path.posix;
-  const configRoot = platform === "win32"
-    ? implementation.join(
-        environment.APPDATA?.trim() || implementation.join(home, "AppData", "Roaming"),
-        "ScientificFigureLibrary",
-      )
-    : implementation.join(
-        environment.XDG_CONFIG_HOME?.trim() || implementation.join(home, ".config"),
-        "scientific-figure-library",
-      );
-  const dataRoot = options.dataRoot ?? (platform === "win32"
-    ? implementation.join(
-        environment.LOCALAPPDATA?.trim() || implementation.join(home, "AppData", "Local"),
-        "ScientificFigureLibrary",
-        "provider-sources",
-      )
-    : implementation.join(
-        environment.XDG_DATA_HOME?.trim() || implementation.join(home, ".local", "share"),
-        "scientific-figure-library",
-        "provider-sources",
-      ));
+  const paths = userStatePaths(options);
   return {
-    registryFile: options.registryFile ?? implementation.join(configRoot, "provider-sources.json"),
-    configRoot,
-    dataRoot,
+    registryFile: options.registryFile ?? paths.config("provider-sources.json"),
+    configRoot: paths.config(),
+    dataRoot: options.dataRoot ?? paths.data("provider-sources"),
   };
 }
 

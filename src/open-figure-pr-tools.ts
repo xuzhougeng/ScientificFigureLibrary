@@ -1,7 +1,7 @@
+import { userStatePaths } from "./user-state-paths.ts";
 import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -570,17 +570,6 @@ function similarSearchInput(build: OpenFigureModuleBuild): SimilarSearchRequest 
   };
 }
 
-function defaultReceiptDirectory() {
-  if (process.platform === "win32") {
-    const root = process.env.LOCALAPPDATA?.trim();
-    return root
-      ? path.join(root, "ScientificFigureLibrary", "open-figure-pr-receipts")
-      : path.join(os.homedir(), "AppData", "Local", "ScientificFigureLibrary", "open-figure-pr-receipts");
-  }
-  const root = process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), ".local", "share");
-  return path.join(root, "scientific-figure-library", "open-figure-pr-receipts");
-}
-
 async function readReceipt(receiptDirectory: string, operationId: string) {
   const filePath = path.join(receiptDirectory, `${sha256(operationId)}.json`);
   try {
@@ -659,7 +648,7 @@ export class OpenFigurePublicationService {
     this.#figureYa = options.figureYa ?? (async () => undefined);
     this.#openFigure = options.openFigure ?? (async () => undefined);
     this.#runner = options.ghRunner ?? createGhCliRunner();
-    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? defaultReceiptDirectory());
+    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? userStatePaths().data("open-figure-pr-receipts"));
     this.#now = options.now ?? (() => new Date());
   }
 
