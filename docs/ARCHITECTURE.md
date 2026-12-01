@@ -7,6 +7,8 @@ flowchart TD
   agent[宿主 Agent / Skill / 可选 MCP App] --> mcp[server + mcp-adapter]
   ui[Web / SwiftUI] --> http[local/http 白名单]
   mcp --> service[library-service / OperationRegistry]
+  shell[仅有 shell 的 Agent] --> cli[metadata-cli: search / describe]
+  cli --> service
   http --> service
   service --> search[ProviderRegistry / catalog / search]
   service --> commands[按业务划分的 define*Operations]

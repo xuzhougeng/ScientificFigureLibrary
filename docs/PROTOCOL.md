@@ -1,5 +1,14 @@
 # Scientific Figure Library protocol
 
+## One-shot shell adapter (development builds)
+
+With no arguments the executable still speaks stdio MCP. The separate
+`search` and `describe` subcommands emit metadata JSON (not MCP envelopes).
+See the [shell CLI contract and installation examples](QUICKSTART.md#shell-only-agent).
+Only the complete provider-qualified `ref` travels between processes. It
+identifies an asset version, not a displayed image, user choice or receipt.
+A failed exact lookup must never resolve to a namesake or the current head.
+
 ## 0.9.1 network and MCP update status
 
 The local Settings page saves one machine/user `network-access.json`. An already-running

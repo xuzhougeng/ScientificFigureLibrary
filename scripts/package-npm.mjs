@@ -105,7 +105,7 @@ try {
     `${path.join(root, "release", expectedName)}\n` +
       `SHA-256 ${digest}\n` +
       `Verified exact ${inventory.length}-file npm inventory, ${community.releaseCount} Community releases, ` +
-      `and foreign-cwd initialize/tools-list with ${smoke.toolCount} tools`,
+      `foreign-cwd CLI search/describe, and MCP initialize/tools-list with ${smoke.toolCount} tools`,
   );
 } finally {
   await fs.rm(temporary, { recursive: true, force: true });

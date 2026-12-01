@@ -91,6 +91,7 @@ export async function commonPluginFiles() {
     "docs/GLOBAL_LIBRARY_0.6.md",
     "docs/PROTOCOL.md",
     "docs/INSTALL_LOCAL.md",
+    "docs/QUICKSTART.md",
 
     "assets/catalog.json",
     "assets/FIGUREYA_LICENSE.txt",
