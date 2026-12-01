@@ -24,6 +24,7 @@ import {
   mountExactPreviewImage,
   type DetailViewElements,
 } from "./view.ts";
+import { BrowsingSession } from "./browsing-session.ts";
 import type { Candidate, SearchResult } from "./search-result.ts";
 import { VERSION } from "../src/version.ts";
 import {
@@ -106,11 +107,8 @@ setButtonContent(reexpand, "expand", "重新展开", {
   title: "从画中画重新展开候选工作台",
 });
 
-let activeResult: SearchResult | undefined;
-let activeResultSetId: string | undefined;
+const browsing = new BrowsingSession();
 let activeDetail: DetailViewElements | undefined;
-const pageCache = new Map<number, SearchResult>();
-const selectedCandidates = new Map<string, Candidate>();
 
 const DEFAULT_TITLE = "选择科学绘图模板";
 const DEFAULT_HINT = "点击卡片或标题即可勾选；详情用「查看详情」按钮打开";
@@ -169,17 +167,13 @@ function applyFirstRunSetup(content: unknown, options: { hasCandidates?: boolean
   }
 }
 
-function selectedIds() {
-  return new Set(selectedCandidates.keys());
-}
-
 function refreshPlotSetBar(animateCount = false) {
   renderPlotSetBar({
     bar: plotSetBar,
     submit: plotSetSubmit,
     countLabel: plotSetCount,
-    selectedCount: selectedCandidates.size,
-    canSubmit: Boolean(activeResult) && updateModelContextAvailable(),
+    selectedCount: browsing.selection.size,
+    canSubmit: Boolean(browsing.current) && updateModelContextAvailable(),
     animateCount,
   });
 }
@@ -227,13 +221,13 @@ async function recordUiEvent(
     previewBytes?: number;
   } = {},
 ) {
-  if (!activeResult || !serverToolsAvailable()) return;
+  if (!browsing.current || !serverToolsAvailable()) return;
   try {
     await app.callServerTool({
       name: "figure_library_record_ui_event",
       arguments: {
         event,
-        resultSetId: activeResult.resultSetId,
+        resultSetId: browsing.current.resultSetId,
         candidateId: candidate.candidateId,
         ...extra,
       },
@@ -252,13 +246,7 @@ function updatePagination(result: SearchResult) {
 
 function render(result: SearchResult) {
   if (activeDetail?.dialog.open) activeDetail.dialog.close();
-  if (activeResultSetId !== result.resultSetId) {
-    pageCache.clear();
-    selectedCandidates.clear();
-    activeResultSetId = result.resultSetId;
-  }
-  activeResult = result;
-  pageCache.set(result.pagination.pageIndex, result);
+  browsing.show(result);
   query.textContent = `“${result.query}” · v${result.libraryVersion} · protocol v${result.materializationProtocolVersion}`;
   updatePagination(result);
   renderCandidateCards({
@@ -267,17 +255,16 @@ function render(result: SearchResult) {
     empty,
     result,
     showSelectionControl: false,
-    selectedIds: selectedIds(),
+    selectedIds: browsing.selection,
     onToggleSelect: (candidate, selected) => {
-      if (selected) selectedCandidates.set(candidate.candidateId, candidate);
-      else selectedCandidates.delete(candidate.candidateId);
+      if (browsing.setSelected(candidate, selected) !== "applied") return;
       refreshPlotSetBar(true);
       announceSelectionChange({
         document,
         region: toastRegion,
         message: selected
-          ? `已选择「${candidate.title}」，共 ${selectedCandidates.size} 项`
-          : `已取消选择「${candidate.title}」，剩余 ${selectedCandidates.size} 项`,
+          ? `已选择「${candidate.title}」，共 ${browsing.selection.size} 项`
+          : `已取消选择「${candidate.title}」，剩余 ${browsing.selection.size} 项`,
       });
     },
     onDetail: (candidate, _elements, opener) => {
@@ -311,11 +298,11 @@ function render(result: SearchResult) {
 }
 
 async function submitPlotSet() {
-  if (!activeResult || !updateModelContextAvailable()) {
+  if (!browsing.current || !updateModelContextAvailable()) {
     status.textContent = "当前 Host 无法通过 updateModelContext 交接多选结果。";
     return;
   }
-  const chosen = [...selectedCandidates.values()];
+  const chosen = [...browsing.selection.values()];
   if (chosen.length < 1 || chosen.length > 8) {
     status.textContent = "请选择 1 到 8 个模板后再交给 Agent 绘制。";
     return;
@@ -324,7 +311,7 @@ async function submitPlotSet() {
   setButtonContent(plotSetSubmit, "loader", "正在交给 Agent…", { spinning: true });
   try {
     await updateModelContextForPlotSet({
-      resultSetId: activeResult.resultSetId,
+      resultSetId: browsing.current.resultSetId,
       candidates: chosen,
       updateModelContext: (input) => app.updateModelContext(input),
     });
@@ -341,13 +328,13 @@ async function handoffForHeadlessReview(
   candidate: Candidate,
   elements: DetailViewElements,
 ) {
-  if (!activeResult || serverToolsAvailable() || !updateModelContextAvailable()) {
+  if (!browsing.current || serverToolsAvailable() || !updateModelContextAvailable()) {
     elements.confirmButton.disabled = true;
     elements.status.textContent =
       "当前 Host 无法通过 updateModelContext 交接选择；未启动 Agent 审核。";
     return;
   }
-  const resultSetId = activeResult.resultSetId;
+  const resultSetId = browsing.current.resultSetId;
   elements.confirmButton.disabled = true;
   setButtonContent(elements.confirmButton, "loader", "正在交给 Agent…", { spinning: true });
   elements.status.textContent =
@@ -379,7 +366,7 @@ async function publishSelection(
   previewSha256: string,
 ) {
   const markdown = buildPlotTaskHandoff({
-    resultSetId: activeResultSetId ?? "unknown",
+    resultSetId: browsing.current?.resultSetId ?? "unknown",
     candidates: [candidate],
     preview: {
       previewReceipt,
@@ -452,7 +439,7 @@ async function confirmCandidate(
 }
 
 async function loadExactPreview(candidate: Candidate, elements: DetailViewElements) {
-  if (!activeResult || !serverToolsAvailable()) {
+  if (!browsing.current || !serverToolsAvailable()) {
     elements.status.textContent = "当前 Host 不支持 App→Server Tool，无法形成用户可见确认。";
     return;
   }
@@ -468,7 +455,7 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
     const result = await app.callServerTool({
       name: "figure_library_preview_exact",
       arguments: {
-        resultSetId: activeResult.resultSetId,
+        resultSetId: browsing.current.resultSetId,
         providerId: candidate.providerId,
         exactSelector: candidate.exactSelector,
       },
@@ -525,15 +512,15 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
 }
 
 async function loadNextPage() {
-  if (!activeResult?.pagination.nextCursor || !serverToolsAvailable()) return;
+  if (!browsing.current?.pagination.nextCursor || !serverToolsAvailable()) return;
   next.disabled = true;
   status.textContent = "正在 App 内加载下一页候选缩略图…";
   try {
     const result = await app.callServerTool({
       name: "figure_library_search_page",
       arguments: {
-        resultSetId: activeResult.resultSetId,
-        cursor: activeResult.pagination.nextCursor,
+        resultSetId: browsing.current.resultSetId,
+        cursor: browsing.current.pagination.nextCursor,
       },
     });
     const parsed = parseSearchToolResult(result);
@@ -547,20 +534,19 @@ async function loadNextPage() {
 }
 
 function loadPreviousPage() {
-  if (!activeResult) return;
-  const cached = pageCache.get(activeResult.pagination.pageIndex - 1);
+  const cached = browsing.previousPage;
   if (cached) render(cached);
 }
 
 function pipSummaryText() {
-  const pageCount = activeResult
-    ? Math.max(1, Math.ceil(activeResult.pagination.total / activeResult.pagination.pageSize))
+  const pageCount = browsing.current
+    ? Math.max(1, Math.ceil(browsing.current.pagination.total / browsing.current.pagination.pageSize))
     : undefined;
   return compactWorkbenchSummary({
-    query: activeResult?.query ?? query.textContent ?? "",
-    pageIndex: activeResult?.pagination.pageIndex,
+    query: browsing.current?.query ?? query.textContent ?? "",
+    pageIndex: browsing.current?.pagination.pageIndex,
     pageCount,
-    selectedTitles: [...selectedCandidates.values()].map((candidate) => candidate.title),
+    selectedTitles: [...browsing.selection.values()].map((candidate) => candidate.title),
   });
 }
 
@@ -617,7 +603,7 @@ expandBrowse.addEventListener("click", () => void requestWorkbenchMode("fullscre
 keepVisible.addEventListener("click", () => void requestWorkbenchMode("pip"));
 reexpand.addEventListener("click", () => void requestWorkbenchMode("fullscreen"));
 
-const searchResults = createSearchResultReceiver({ current: () => activeResult, render });
+const searchResults = createSearchResultReceiver({ current: () => browsing.current, render });
 
 function hydrateInitialHostResult() {
   const host = window as unknown as { openai?: unknown };

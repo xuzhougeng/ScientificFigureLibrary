@@ -18,6 +18,7 @@ import {
 } from "../app/view.ts";
 import { parseSearchResult, type Candidate, type SearchResult } from "../app/search-result.ts";
 import { VERSION } from "../src/version.ts";
+import { BrowsingSession } from "../app/browsing-session.ts";
 import { createIcon, setButtonContent } from "../app/icons.ts";
 import { mountPlottingTips } from "../app/plotting-tips.ts";
 
@@ -109,6 +110,30 @@ function searchResult(candidates: Candidate[]): SearchResult {
     candidates,
   };
 }
+
+test("page history and selected candidates share a result-set lifetime, not a page lifetime", () => {
+  const first = candidate("org.figureya.module", "one", "ready");
+  const second = candidate("org.figureya.module", "two", "ready");
+  const page1 = searchResult([first]);
+  const page2 = searchResult([second]);
+  page2.pagination.pageIndex = 2;
+  const session = new BrowsingSession(1);
+  session.show(page1);
+  assert.equal(session.setSelected(first, true), "applied");
+  session.show(page2);
+  assert.equal(session.previousPage, page1);
+  assert.equal(session.setSelected(second, true), "limit");
+  assert.deepEqual([...session.selection.values()], [first]);
+  session.show(page1);
+  assert.equal(session.setSelected(first, false), "applied");
+  session.show(page2);
+  assert.equal(session.setSelected(second, true), "applied");
+  session.show({ ...page2, resultSetId: "another-result", candidates: [{ ...second }] });
+  assert.equal(session.previousPage, undefined);
+  assert.equal(session.selection.size, 0);
+  assert.equal(session.setSelected(second, true), "stale");
+  assert.equal(session.selection.size, 0);
+});
 
 test("UI icons use accessible inline SVG and preserve visible button labels", () => {
   const window = createTestWindow();

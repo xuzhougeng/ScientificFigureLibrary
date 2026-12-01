@@ -1,3 +1,4 @@
+import { MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
 import type { Candidate } from "../search-result.ts";
 import { bindModalScrollLock } from "../view.ts";
 import type { ReferenceCacheStatus, ReferencePackFiles } from "../../src/local/reference-cache.ts";
@@ -98,7 +99,7 @@ export async function cacheReferences(options: {
 }) {
   const { resultSetId, candidates } = options;
   const copyTargets = options.copyCandidates ?? candidates;
-  if (!candidates.length || candidates.length > 12) throw new Error("请选择 1–12 个参考。");
+  if (!candidates.length || candidates.length > MAX_REFERENCE_BATCH) throw new Error(`请选择 1–${MAX_REFERENCE_BATCH} 个参考。`);
   const dialog = element("dialog", undefined, "local-dialog reference-cache-dialog");
   const title = element("h2", `缓存 ${candidates.length} 个参考包`);
   const intro = element("p", "将把固定版本压缩包保存到图库的参考包目录。这与预览图是两类缓存，不会另存第三份展开副本，也不会启动绘图任务。");

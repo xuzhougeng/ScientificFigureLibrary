@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { MAX_REFERENCE_BATCH } from "./contracts.ts";
 import { compareCanonicalStrings } from "../canonical-json.ts";
 import type { ProviderContext, ProviderRegistry } from "../provider-registry.ts";
 import type { FigureYaModule, TemplateCandidate } from "../types.ts";
@@ -323,7 +324,7 @@ export function createReferenceCache(options: {
       return { source: "unavailable", canCache, files: [], hex: [], named: [], palettes: [] };
     },
     status: async (raw: unknown) => {
-      const input = z.object({ resultSetId: z.string().min(1), candidateIds: z.array(z.string().min(1)).min(1).max(12) }).strict().parse(raw);
+      const input = z.object({ resultSetId: z.string().min(1), candidateIds: z.array(z.string().min(1)).min(1).max(MAX_REFERENCE_BATCH) }).strict().parse(raw);
       const candidateIds = [...new Set(input.candidateIds)];
       const candidates = await options.candidates(input.resultSetId, candidateIds);
       const context = await options.context();

@@ -222,7 +222,7 @@ export function renderCandidateCards(options: {
   cards: HTMLElement;
   empty: HTMLElement;
   result: SearchResult;
-  selectedIds?: Set<string>;
+  selectedIds?: Pick<ReadonlySet<string>, "has">;
   selectionPurpose?: string;
   showDetailAction?: boolean;
   showSelectionControl?: boolean;

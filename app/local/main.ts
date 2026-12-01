@@ -1,6 +1,8 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SFL_BRAND_ICON_DATA_URI } from "../brand.ts";
 import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, renderCandidateCards, type DetailViewElements } from "../view.ts";
+import { BrowsingSession } from "../browsing-session.ts";
+import { MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
 import { parseSearchResult, type Candidate, type SearchResult } from "../search-result.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { api, call, details, imageData, imageHash, record, records, requireResult, upload } from "./api.ts";
@@ -31,11 +33,9 @@ const titles = PAGE_TITLES;
 let page: PageId = "discover";
 let favorites: Array<Record<string, unknown>> = [];
 const failedPrefetchIds = new Set<string>();
-let result: SearchResult | undefined;
+const browsing = new BrowsingSession(MAX_REFERENCE_BATCH);
 /** Figure-type and domain filters; they persist across searches until cleared. */
 let facetFilter: FacetFilter = {};
-let selected = new Map<string, Candidate>();
-const pages = new Map<number, SearchResult>();
 let editingTemplateId: string | undefined;
 let planAction: (() => Promise<void>) | undefined;
 let pendingMaterialize: { candidate: Candidate; receipt: string; resultSetId: string } | undefined;
@@ -120,7 +120,7 @@ async function showPage(next: string) {
   if (page === "library") await loadLibrary();
   if (page === "favorites" || page === "discover") await loadFavorites();
   if (page === "settings" || page === "galleries" || page === "discover") await loadStatus();
-  if (page === "discover" && !result) await (input("search-query").value.trim() ? search() : loadGallery());
+  if (page === "discover" && !browsing.current) await (input("search-query").value.trim() ? search() : loadGallery());
   if (page === "integrations") await loadIntegrations();
 }
 function favoriteFor(candidate: Candidate) {
@@ -194,15 +194,15 @@ function setGallerySyncing(syncing: boolean) {
   const hasCards = el("cards").childElementCount > 0;
   el("gallery-loading").hidden = !syncing || hasCards;
   if (syncing) el("empty").hidden = true;
-  else if (!result || result.candidates.length === 0) el("empty").hidden = false;
+  else if (!browsing.current || browsing.current.candidates.length === 0) el("empty").hidden = false;
 }
 function refreshSelection() {
-  el("selection-bar").hidden = selected.size === 0;
-  el("selection-count").textContent = `已选择 ${selected.size} 张参考`;
+  el("selection-bar").hidden = browsing.selection.size === 0;
+  el("selection-count").textContent = `已选择 ${browsing.selection.size} 张参考`;
 }
 async function refreshReferenceCards(current: SearchResult) {
   const states = await referenceStatuses(current.resultSetId, current.candidates);
-  if (result !== current) return;
+  if (browsing.current !== current) return;
   for (const candidate of current.candidates) {
     const card = [...el("cards").children].find((item) => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
     const state = states.find((item) => item.candidateId === candidate.candidateId);
@@ -222,16 +222,17 @@ async function refreshReferenceCards(current: SearchResult) {
   }
 }
 function referenceChanged(onChanged?: () => void) {
-  if (result) void run(() => refreshReferenceCards(result!));
+  const current = browsing.current;
+  if (current) void run(() => refreshReferenceCards(current));
   onChanged?.();
 }
-async function openReferenceCache(candidates: Candidate[], resultSetId = result?.resultSetId, onChanged?: () => void) {
+async function openReferenceCache(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void) {
   if (!resultSetId) throw new Error("请先检索参考");
   await cacheReferences({ resultSetId, candidates, onChanged: () => referenceChanged(onChanged) });
 }
-async function copyOrCacheReferences(candidates: Candidate[], resultSetId = result?.resultSetId, onChanged?: () => void) {
+async function copyOrCacheReferences(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void) {
   if (!resultSetId) throw new Error("请先检索参考");
-  if (!candidates.length || candidates.length > 12) throw new Error("请选择 1–12 个参考。");
+  if (!candidates.length || candidates.length > MAX_REFERENCE_BATCH) throw new Error(`请选择 1–${MAX_REFERENCE_BATCH} 个参考。`);
   const plan = planReferenceCopy(candidates, await referenceStatuses(resultSetId, candidates));
   if (plan.needsCache.length) {
     await cacheReferences({
@@ -251,14 +252,13 @@ async function copyOrCacheReferences(candidates: Candidate[], resultSetId = resu
   return "copied" as const;
 }
 function display(parsed: SearchResult) {
-  if (parsed.resultSetId !== result?.resultSetId) { selected = new Map(); pages.clear(); }
-  result = parsed;
-  pages.set(parsed.pagination.pageIndex, parsed);
-  renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: new Set(selected.keys()),
+  browsing.show(parsed);
+  renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: browsing.selection,
     onToggleSelect: (candidate, checked) => {
-      if (checked && selected.size < 12) selected.set(candidate.candidateId, candidate);
-      else selected.delete(candidate.candidateId);
-      if (checked && !selected.has(candidate.candidateId)) { notify("一次最多选择 12 张参考。", true); display(parsed); }
+      if (browsing.setSelected(candidate, checked) === "limit") {
+        notify(`一次最多选择 ${MAX_REFERENCE_BATCH} 张参考。`, true);
+        display(parsed);
+      }
       refreshSelection();
     },
     onDetail: (candidate, _elements, opener) => {
@@ -347,7 +347,7 @@ function display(parsed: SearchResult) {
   el("results-title").textContent = parsed.query ? `“${parsed.query}”的候选图片${scope ? `（${scope}）` : ""}` : scope || "图库";
   el("results-count").textContent = `${parsed.pagination.total} 个结果`;
   const label = `第 ${parsed.pagination.pageIndex} / ${Math.max(1, Math.ceil(parsed.pagination.total / parsed.pagination.pageSize))} 页`;
-  const prevDisabled = !pages.has(parsed.pagination.pageIndex - 1);
+  const prevDisabled = !browsing.previousPage;
   const nextDisabled = !parsed.pagination.nextCursor;
   document.querySelectorAll<HTMLElement>(".gallery-pagination").forEach((nav) => {
     nav.hidden = parsed.pagination.total === 0;
@@ -388,7 +388,7 @@ async function loadGallery() {
   input("search-query").value = "";
   setGallerySyncing(true);
   try { displayResult(await api("gallery", galleryArgs())); }
-  finally { if (!result) setGallerySyncing(false); }
+  finally { if (!browsing.current) setGallerySyncing(false); }
 }
 async function search() {
   const query = input("search-query").value.trim();
@@ -396,11 +396,11 @@ async function search() {
   setGallerySyncing(true);
   try {
     displayResult(await api("gallery", { ...galleryArgs(), query, ...(input("search-data").value.trim() ? { dataProfile: input("search-data").value.trim() } : {}) }));
-  } finally { if (!result) setGallerySyncing(false); }
+  } finally { if (!browsing.current) setGallerySyncing(false); }
 }
 async function exactPreview(candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
-  if (!result) return;
-  const resultSetId = result.resultSetId;
+  if (!browsing.current) return;
+  const resultSetId = browsing.current.resultSetId;
   view.confirmButton.disabled = true;
   view.confirmButton.onclick = null;
   const preview = requireResult(await api("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector }));
@@ -907,13 +907,14 @@ el("discover-page").addEventListener("click", (event) => {
   if (!(target instanceof HTMLButtonElement)) return;
   if (target.classList.contains("page-next")) {
     void run(async () => {
+      const result = browsing.current;
       if (!result?.pagination.nextCursor) return;
       displayResult(await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor }));
       el("results-heading").scrollIntoView({ block: "start" });
     }, target);
   }
   if (target.classList.contains("page-previous")) {
-    const previous = result && pages.get(result.pagination.pageIndex - 1);
+    const previous = browsing.previousPage;
     if (previous) {
       display(previous);
       el("results-heading").scrollIntoView({ block: "start" });
@@ -938,7 +939,7 @@ form("add-provider-form").addEventListener("submit", (event) => {
   });
 });
 form("import-form").addEventListener("submit", (event) => { event.preventDefault(); void run(importAsset, form("import-form").querySelector<HTMLButtonElement>("button[type=submit]")!); });
-button("copy-selection").onclick = () => void run(async () => { await copyOrCacheReferences([...selected.values()]); }, button("copy-selection"));
+button("copy-selection").onclick = () => void run(async () => { await copyOrCacheReferences([...browsing.selection.values()]); }, button("copy-selection"));
 button("plan-apply").onclick = () => void run(async () => { await planAction?.(); }, button("plan-apply"));
 button("plan-cancel").onclick = () => { planAction = undefined; dialog("plan-dialog").close(); };
 button("materialize-cancel").onclick = () => dialog("materialize-dialog").close();
