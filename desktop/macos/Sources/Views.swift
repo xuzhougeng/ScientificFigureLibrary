@@ -156,7 +156,22 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                 }
                 if model.syncingGallery && candidates.isEmpty {
                     VStack(spacing: 16) { ProgressView(); Text("正在同步图库…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 80)
-                } else if candidates.isEmpty { VStack(spacing: 12) { Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary); Text("图片与代码，成为下一次研究的起点").font(.headline); Text("打开图库即浏览全部图片。可用搜索或常见图形筛选。自己的资产在「我的图库」，也可以「创建参考图」。").foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 80) }
+                } else if candidates.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary)
+                        if model.result == .null {
+                            Text("浏览图库或搜索图形").font(.headline)
+                            Text("可以输入图形名称，也可以使用上面的常见图形。").foregroundStyle(.secondary)
+                        } else if !model.result["query"].string.isEmpty {
+                            Text("没有找到与“\(model.result["query"].string)”匹配的图片").font(.headline)
+                            Text("试试更短的名称，或在不改变来源和标签的情况下浏览。").foregroundStyle(.secondary)
+                            Button("浏览当前范围") { model.perform { try await model.gallery() } }.disabled(model.busy)
+                        } else {
+                            Text("当前范围没有图片").font(.headline)
+                            Text("检查来源或标签筛选；也可以在「连接外部图库」查看来源状态。").foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity).padding(.vertical, 80)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230, maximum: 360))], spacing: 20) {
                     ForEach(candidates.indices, id: \.self) { index in
                         let candidate = candidates[index]
@@ -395,16 +410,26 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
 @MainActor struct PlanView: View {
     @ObservedObject var model: LibraryModel
     let plan: PendingPlan
+    private var discardsDraft: Bool { plan.operation == "figure_library_apply_discard_working_revision" }
     var target: String { let value = plan.value["plan"]; return [value["target"], value["libraryDirectory"], value["workspaceDirectory"]].first(where: { !$0.string.isEmpty })?.string ?? "" }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(plan.title).font(.title2).bold()
+            if let templateID = plan.arguments["expectedTemplateId"]?.string, !templateID.isEmpty {
+                LabeledContent("模板", value: templateID).textSelection(.enabled)
+            }
             if !plan.value["plan"]["providerId"].string.isEmpty { LabeledContent("图库来源", value: plan.value["plan"]["providerId"].string).textSelection(.enabled) }
             if !plan.value["plan"]["manifestUrl"].string.isEmpty { LabeledContent("清单地址", value: plan.value["plan"]["manifestUrl"].string).textSelection(.enabled) }
             if !target.isEmpty { LabeledContent("目标目录", value: target).textSelection(.enabled) }
             Text(plan.value["envelope"]["summary"].string).foregroundStyle(.secondary).textSelection(.enabled)
             DisclosureGroup("完整计划与校验信息") { ScrollView { Text(plan.value.pretty).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 260) }
-            HStack { Button("取消") { model.sheet = nil }; Spacer(); Button("确认执行") { model.perform { try await model.apply(plan) } }.buttonStyle(.borderedProminent).disabled(model.busy) }
+            HStack {
+                Button("取消") { model.sheet = nil }.disabled(model.busy)
+                Spacer()
+                Button(model.busy ? "正在执行…" : (discardsDraft ? "确认丢弃草稿" : "确认执行"), role: discardsDraft ? .destructive : nil) {
+                    model.perform { try await model.apply(plan) }
+                }.buttonStyle(.borderedProminent).disabled(model.busy)
+            }
         }.padding(30).frame(width: 650)
     }
 }
@@ -426,7 +451,18 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 Spacer()
                 Button("创建参考图") { model.section = .add }
             }
-            if filteredLibrary.isEmpty { VStack(spacing: 16) { Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(.secondary); Text(model.libraryTagFilter.isEmpty ? "我的图库还没有资产" : "没有符合此自定义标签的图片").font(.title3); Button("创建参考图") { model.section = .add } }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if filteredLibrary.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(.secondary)
+                    if model.library.isEmpty {
+                        Text("我的图库还没有资产").font(.title3)
+                        Button("创建参考图") { model.section = .add }
+                    } else {
+                        Text("没有符合此自定义标签的图片").font(.title3)
+                        Button("清除标签筛选") { model.libraryTagFilter = "" }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             else if layout == "gallery" {
                 ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 240))], spacing: 18) {
                     ForEach(filteredLibrary.indices, id: \.self) { index in KnowledgeGalleryCard(model: model, value: filteredLibrary[index]) }
