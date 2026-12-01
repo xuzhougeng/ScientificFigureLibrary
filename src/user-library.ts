@@ -1,3 +1,4 @@
+import { atomicWriteJson } from "./atomic-file.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -1600,11 +1601,7 @@ export class UserTemplateLibrary {
   }
 
   private async writeJournal(directory: string, value: unknown) {
-    await fs.mkdir(directory, { recursive: true });
-    const target = path.join(directory, "journal.json");
-    const temporary = path.join(directory, `.journal-${randomUUID()}.json`);
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, target);
+    await atomicWriteJson(path.join(directory, "journal.json"), value);
   }
 
   private async validateReconcile(input: ReconcileInput) {

@@ -1,3 +1,4 @@
+import { atomicWriteJson } from "./atomic-file.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -76,18 +77,6 @@ function validateKey(value: unknown, label: string): Ed25519PublicKeyIdentity {
   const key = ed25519PublicKeyIdentity(value.publicKeyBase64);
   if (value.keyId !== key.keyId) throw new Error(`${label} keyId is invalid`);
   return key;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 async function writeImmutableFile(file: string, bytes: Uint8Array) {

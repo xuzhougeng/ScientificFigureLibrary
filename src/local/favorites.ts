@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { atomicWriteJson } from "../atomic-file.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -68,12 +68,7 @@ export class FavoriteStore {
       providerId: candidate.providerId, templateId: candidate.templateId,
       title: candidate.title, sourceLabel: candidate.sourceLabel,
       application: candidate.application, exactSelector: candidate.exactSelector });
-    await fs.mkdir(this.directory, { recursive: true });
-    const temporary = path.join(this.directory, `.${id}.${randomUUID()}.tmp`);
-    try {
-      await fs.writeFile(temporary, `${JSON.stringify(entry, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-      await fs.rename(temporary, this.file(id));
-    } finally { await fs.rm(temporary, { force: true }); }
+    await atomicWriteJson(this.file(id), entry, 0o600);
   }
   async remove(id: string): Promise<void> { await fs.rm(this.file(id), { force: true }); }
 }

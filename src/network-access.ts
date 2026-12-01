@@ -1,8 +1,9 @@
+import { atomicWriteJson } from "./atomic-file.ts";
 import { execFile as execFileCallback } from "node:child_process";
 import fs from "node:fs/promises";
 import { userStatePaths } from "./user-state-paths.ts";
 import path from "node:path";
-import { randomUUID, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 
 const execFile = promisify(execFileCallback);
@@ -121,13 +122,7 @@ export function currentNetworkAccess(): NetworkAccessSettings {
 }
 
 async function persist(settings: NetworkAccessSettings) {
-  const file = networkAccessFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const staging = `${file}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(staging, `${JSON.stringify(settings, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-    await fs.rename(staging, file);
-  } finally { await fs.rm(staging, { force: true }); }
+  await atomicWriteJson(networkAccessFile(), settings, 0o600);
   loaded = settings;
 }
 

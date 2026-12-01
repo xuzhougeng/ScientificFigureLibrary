@@ -1,3 +1,4 @@
+import { atomicWriteJson } from "./atomic-file.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -43,13 +44,6 @@ async function exists(file: string) {
 
 async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 async function immutableWriteJson(file: string, value: unknown) {

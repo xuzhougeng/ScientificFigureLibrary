@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { replaceFileAtomically } from "../atomic-file.ts";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -80,11 +81,7 @@ export class CustomTagStore {
         if ((await this.current()).contextKey !== context.contextKey) throw new Error("图库绑定已变化，请重新打开标签编辑器。");
         const serialized = JSON.stringify({ schema: SCHEMA, libraryId: context.libraryId, entries: updated }) + "\n";
         if (Buffer.byteLength(serialized) > MAX_BYTES) throw new Error("自定义标签文件已达到容量上限。");
-        const temporary = `${file}.${randomUUID()}.tmp`;
-        try {
-          await fs.writeFile(temporary, serialized, { flag: "wx", mode: 0o600 });
-          await fs.rename(temporary, file);
-        } finally { await fs.rm(temporary, { force: true }); }
+        await replaceFileAtomically(file, serialized, 0o600);
         return this.snapshot(context, updated);
       });
     });

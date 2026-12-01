@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { atomicWriteJson } from "./atomic-file.ts";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.ts";
@@ -48,13 +49,6 @@ function sha256(value: string) {
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 export class BundledProviderPreferenceStore {

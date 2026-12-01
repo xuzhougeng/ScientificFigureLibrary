@@ -1,3 +1,4 @@
+import { replaceFileAtomically } from "./atomic-file.ts";
 import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -135,19 +136,6 @@ async function assertRegularFile(file: string, label: string) {
 async function assertRegularDirectory(directory: string, label: string) {
   const stat = await fs.lstat(directory);
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${label} must be a regular directory`);
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await assertRegularDirectory(path.dirname(file), "provider source config directory");
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 async function immutableWriteJson(file: string, value: unknown) {
@@ -1526,7 +1514,10 @@ export class ProviderSourceManager {
             createdAt: nowIso(),
           };
           await immutableWriteJson(intentFile, intent);
-          await atomicWriteJson(this.paths.registryFile, proposedRegistry);
+          const registryDirectory = path.dirname(this.paths.registryFile);
+          await fs.mkdir(registryDirectory, { recursive: true });
+          await assertRegularDirectory(registryDirectory, "provider source config directory");
+          await replaceFileAtomically(this.paths.registryFile, `${JSON.stringify(proposedRegistry, null, 2)}\n`);
           const written = await this.readRegistry();
           if (registryDigest(written) !== plan.proposedRegistryDigest) {
             throw new Error("provider source registry verification failed after atomic switch");

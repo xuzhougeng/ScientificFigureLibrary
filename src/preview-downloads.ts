@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { replaceFileAtomically } from "./atomic-file.ts";
 import fs from "node:fs/promises";
 import { resolveLibraryRuntimeSnapshotSync } from "./library-runtime.ts";
 import path from "node:path";
@@ -307,12 +308,8 @@ export class PreviewDownloadStore {
       const url = `https://raw.githubusercontent.com/${this.manifest.repository}/${this.manifest.commit}/${relativeUrl}`;
       const fetched = await this.fetcher.fetch(url, { maxBytes: identity.bytes, mediaTypes: [identity.mediaType, "application/octet-stream"] });
       const bytes = this.verify(fetched.bytes, identity);
-      const temporary = `${cacheFile}.${randomUUID()}.tmp`;
-      try {
-        await fs.writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-        await fs.rename(temporary, cacheFile);
-        this.cacheStateDirty = true;
-      } finally { await fs.rm(temporary, { force: true }); }
+      await replaceFileAtomically(cacheFile, bytes, 0o600);
+      this.cacheStateDirty = true;
       return bytes;
     })();
     this.pending.set(cacheFile, operation);

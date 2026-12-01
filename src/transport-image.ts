@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
+import { replaceFileAtomically } from "./atomic-file.ts";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { decode as decodeJpeg, encode as encodeJpeg } from "jpeg-js";
@@ -355,13 +356,6 @@ function encodeJpegRaster(raster: RasterImage, quality: number) {
   return encoded.data instanceof Uint8Array ? encoded.data : Uint8Array.from(encoded.data);
 }
 
-async function writeAtomic(file: string, bytes: Uint8Array) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${randomBytes(8).toString("hex")}.tmp`;
-  await fs.writeFile(temporary, bytes, { flag: "wx" });
-  await fs.rename(temporary, file);
-}
-
 async function readCache(directory: string, key: string): Promise<PreparedTransportImage | undefined> {
   const metaFile = path.join(directory, `${key}.json`);
   const imageFile = path.join(directory, `${key}.img`);
@@ -421,8 +415,9 @@ async function writeCache(
     encoderPolicyVersion: ENCODER_POLICY_VERSION,
     budgetBucket: budgetBucket(result.budgetBytes),
   };
-  await writeAtomic(path.join(directory, `${key}.img`), result.transportBytes);
-  await writeAtomic(
+  await fs.mkdir(directory, { recursive: true });
+  await replaceFileAtomically(path.join(directory, `${key}.img`), result.transportBytes);
+  await replaceFileAtomically(
     path.join(directory, `${key}.json`),
     new Uint8Array(Buffer.from(`${JSON.stringify(manifest)}\n`)),
   );

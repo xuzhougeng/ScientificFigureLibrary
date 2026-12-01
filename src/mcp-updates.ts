@@ -1,6 +1,6 @@
+import { atomicWriteJson, replaceFileAtomically } from "./atomic-file.ts";
 import fs from "node:fs/promises";
 import { userStatePaths } from "./user-state-paths.ts";
-import { randomUUID } from "node:crypto";
 import { withConfigLock } from "./network-access.ts";
 import { createClientUpdateChecker, isNewerStableVersion, RELEASES_URL } from "./local/updates.ts";
 import { VERSION } from "./version.ts";
@@ -39,11 +39,7 @@ async function writeCache(value: Cache) {
   await withConfigLock(file, async () => {
     const current = await readCache();
     if (current && Date.parse(current.checkedAt) > Date.parse(value.checkedAt)) return;
-    const stage = `${file}.${randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(stage, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-      await fs.rename(stage, file);
-    } finally { await fs.rm(stage, { force: true }); }
+    await atomicWriteJson(file, value, 0o600);
   });
 }
 
@@ -95,9 +91,7 @@ export function createMcpUpdateMonitor(options: {
         if (file === cacheFile()) await writeCache(value);
         else {
           await withConfigLock(file, async () => {
-            const stage = `${file}.${randomUUID()}.tmp`;
-            try { await fs.writeFile(stage, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 }); await fs.rename(stage, file); }
-            finally { await fs.rm(stage, { force: true }); }
+            await replaceFileAtomically(file, `${JSON.stringify(value)}\n`, 0o600);
           });
         }
         cachePersisted = true; cachePersistenceError = undefined;

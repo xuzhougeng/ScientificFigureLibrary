@@ -1,3 +1,4 @@
+import { replaceFileAtomically } from "../atomic-file.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -160,9 +161,7 @@ export function createGalleryCache(options: {
           if (!image) throw new Error("此条目没有可用图片");
           await fs.mkdir(plan.imageDirectory, { recursive: true });
           const file = path.join(plan.imageDirectory, createHash("sha256").update(image.bytes).digest("hex") + image.extension);
-          const temporary = `${file}.${randomUUID()}.tmp`;
-          try { await fs.writeFile(temporary, image.bytes, { flag: "wx" }); await fs.rename(temporary, file); }
-          finally { await fs.rm(temporary, { force: true }); }
+          await replaceFileAtomically(file, image.bytes);
           result.images++;
         };
         if (plan.providerId === FIGUREYA_PROVIDER_ID) {
