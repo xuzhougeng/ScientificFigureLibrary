@@ -79,18 +79,25 @@ export function architectureErrors(graph) {
   }
   // Check the closure, not just app's direct imports: a shared pure module must
   // not start pulling Node into both Vite clients through an intermediate file.
-  const browserReachable = new Set();
-  function checkBrowser(file, via) {
-    if (browserReachable.has(file)) return;
-    browserReachable.add(file);
-    for (const { target, typeOnly } of graph.get(file) ?? []) {
-      if (typeOnly) continue;
-      if (isBuiltin(target) || entrypoints.has(target)) {
-        errors.add("Browser reaches server runtime: " + [...via, file, target].join(" -> "));
-      } else if (graph.has(target)) checkBrowser(target, [...via, file]);
+  function forbidReachable(roots, forbidden, label) {
+    const reached = new Set();
+    function check(file, via) {
+      if (reached.has(file)) return;
+      reached.add(file);
+      for (const { target, typeOnly } of graph.get(file) ?? []) {
+        if (typeOnly) continue;
+        if (forbidden(target)) errors.add(label + ": " + [...via, file, target].join(" -> "));
+        else if (graph.has(target)) check(target, [...via, file]);
+      }
     }
+    for (const file of roots) check(file, []);
   }
-  for (const file of graph.keys()) if (file.startsWith("app/")) checkBrowser(file, []);
+  forbidReachable([...graph.keys()].filter(f => f.startsWith("app/")),
+    f => isBuiltin(f) || entrypoints.has(f), "Browser reaches server runtime");
+  forbidReachable(["src/search-ranking.ts", "src/validation-state.ts"],
+    f => isBuiltin(f) || entrypoints.has(f), "Pure domain rule reaches server runtime");
+  forbidReachable(["src/public-catalog-provider.ts", "src/module-catalog.ts", "src/user-library.ts"],
+    f => f === "src/catalog.ts" || f === "src/versioned-library.ts", "Independent source loads another store");
   return [...errors].sort();
 }
 

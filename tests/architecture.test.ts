@@ -42,3 +42,16 @@ test("reject transitive browser/Node dependencies and inner imports of outer ada
     "src/foo.ts -> app/main.ts", "src/foo.ts -> scripts/build.mjs",
   ]) assert.ok(errors.some(message => message.endsWith(expected)), expected);
 });
+
+test("sharing a rule cannot make independent sources initialize another store", () => {
+  const files = {
+    "src/module-catalog.ts": 'import "./search-ranking.ts"; import type { V } from "./versioned-library.ts";',
+    "src/search-ranking.ts": 'export * from "./shared.ts";',
+    "src/shared.ts": 'import "./catalog.ts";',
+    "src/catalog.ts": 'import "node:fs";',
+  };
+  const errors = inspect(files);
+  assert.ok(errors.includes("Independent source loads another store: src/module-catalog.ts -> src/search-ranking.ts -> src/shared.ts -> src/catalog.ts"));
+  assert.ok(errors.includes("Pure domain rule reaches server runtime: src/search-ranking.ts -> src/shared.ts -> src/catalog.ts -> node:fs"));
+  assert.deepEqual(inspect({ ...files, "src/shared.ts": 'export type { C } from "./catalog.ts";' }), []);
+});
