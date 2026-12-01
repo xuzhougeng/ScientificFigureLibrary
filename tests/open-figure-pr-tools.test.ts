@@ -1,3 +1,4 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -7,7 +8,6 @@ import test from "node:test";
 import { OperationRegistry } from "../src/service/operations.ts";
 import { definePublishOperations } from "../src/publish-tools.ts";
 import { bytesForPreparedSource } from "../src/versioned-library.ts";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { canonicalJson } from "../src/canonical-json.ts";
@@ -17,12 +17,12 @@ import {
   OPEN_FIGURE_REPOSITORY,
   OpenFigurePublicationService,
   annotateSimilarMatchKind,
-  registerOpenFigurePrTools,
+  defineOpenFigurePrOperations,
   type SimilarSearchRequest,
   type SimilarSearchResult,
 } from "../src/open-figure-pr-tools.ts";
 import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID, localPublishedExactSelector } from "../src/providers.ts";
-import type { GhCommandResult, GhRunner } from "../src/github-publication-tools.ts";
+import type { GhCommandResult, GhRunner } from "../src/github-client.ts";
 import {
   VersionedTemplateLibrary,
   type VersionedTemplateCandidate,
@@ -392,19 +392,14 @@ test("Open Figure PR Apply can proceed without similar review when search is emp
 test("Open Figure PR tools register on an MCP server", async () => {
   const published = await publishedContext();
   const runner = new MockGhRunner();
-  const server = new McpServer({ name: "open-figure-test", version: "0.6.2" });
-  registerOpenFigurePrTools({
-    server,
+  const { client, server } = await startOperationClient(operations => defineOpenFigurePrOperations({
+    operations,
     currentLibraries: async () => published.context,
     searchSimilar: async () => emptySearch(),
     lookupSearchSession: () => undefined,
     ghRunner: runner,
     receiptDirectory: path.join(published.root, "receipts"),
-  });
-  const client = new Client({ name: "open-figure-test", version: "0.6.2" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  }));
   try {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();

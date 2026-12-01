@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "./digests.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type {
   ExactTemplateSelector,
@@ -81,7 +81,7 @@ export function canonicalSelectorJson(selector: ExactTemplateSelector): string {
 }
 
 export function exactSelectorDigest(selector: ExactTemplateSelector): string {
-  return createHash("sha256").update(canonicalSelectorJson(selector)).digest("hex");
+  return sha256(canonicalSelectorJson(selector));
 }
 
 export function assertProviderId(value: unknown): asserts value is string {

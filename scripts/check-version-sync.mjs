@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { ZIP_PLUGIN_TARGETS, pluginManifestPath, pluginZipName } from "./plugin-zip-targets.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -26,16 +27,11 @@ if (packageLock.packages?.[""]?.version !== version) {
   );
 }
 
-const pluginFiles = [
-  [".wisp-plugin/plugin.json", "Wisp"],
-  [".codex-plugin/plugin.json", "Codex"],
-  [".claude-plugin/plugin.json", "Claude"],
-  [".cursor-plugin/plugin.json", "Cursor"],
-];
-for (const [relative, label] of pluginFiles) {
+for (const { id } of ZIP_PLUGIN_TARGETS) {
+  const relative = pluginManifestPath(id);
   const pluginJson = JSON.parse(await fs.readFile(path.join(root, relative), "utf8"));
   if (pluginJson.version !== version) {
-    fail(`${label} plugin.json version ${pluginJson.version} !== package.json version ${version}`);
+    fail(`${relative} version ${pluginJson.version} !== package.json version ${version}`);
   }
 }
 
@@ -45,8 +41,8 @@ if (!skill.split(/\r?\n/).includes(`# Scientific Figure Library ${version}`)) {
 }
 
 const protocol = await fs.readFile(path.join(root, "docs", "PROTOCOL.md"), "utf8");
-for (const host of ["wisp", "codex", "claude", "cursor"]) {
-  const zip = `scientific-figure-library-${host}-${version}.zip`;
+for (const { id: host } of ZIP_PLUGIN_TARGETS) {
+  const zip = pluginZipName(host, version);
   if (!protocol.includes(zip)) fail(`PROTOCOL.md does not mention the current ${host} zip ${zip}`);
 }
 const npmTarball = `scientific-figure-library-${version}.tgz`;

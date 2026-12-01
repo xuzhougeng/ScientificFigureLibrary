@@ -1,5 +1,7 @@
+import { legacyValidationState } from "./validation-state.ts";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { sameNativeTarget } from "./native-target.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CatalogIndex } from "./catalog.ts";
@@ -7,13 +9,7 @@ import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { ModuleCatalogIndex } from "./module-catalog.ts";
 import type { OfficialOpenFigureRuntime } from "./open-figure-official-source.ts";
-import {
-  buildSearchIntent,
-  compareSearchHits,
-  keepSearchHit,
-  normalizeSearchText,
-  scoreSearchableTemplate,
-} from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {
@@ -51,7 +47,6 @@ import type {
 } from "./types.ts";
 import {
   effectiveValidationState,
-  legacyValidationStateFromExecutionStatus,
   type PublishedVersionedTemplateCandidate,
   type ReviewSnapshotV1,
   type TemplateContentV1,
@@ -209,29 +204,15 @@ export interface MutableProviderRegistry extends ProviderRegistry {
 
 const DISPLAY_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-export function providerSha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-export function providerLibraryBindingDigest(context: CurrentLibraryContext) {
-  return providerSha256(
-    canonicalJson({
-      schema: "figure-library.preview-library-binding.v1",
-      root: path.resolve(context.snapshot.root),
-      contextKey: context.snapshot.contextKey,
-      libraryId: context.snapshot.libraryId ?? null,
-      configRevision: context.snapshot.configRevision,
-      markerDigest: context.snapshot.markerDigest ?? null,
-    }),
-  );
-}
-
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
+export function libraryBindingDigest(context: CurrentLibraryContext) {
+  return canonicalJsonSha256({
+    schema: "figure-library.preview-library-binding.v1",
+    root: path.resolve(context.snapshot.root),
+    contextKey: context.snapshot.contextKey,
+    libraryId: context.snapshot.libraryId ?? null,
+    configRevision: context.snapshot.configRevision,
+    markerDigest: context.snapshot.markerDigest ?? null,
+  });
 }
 
 function localIdentity(selector: ExactTemplateSelector) {
@@ -352,7 +333,8 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
         evidence: scoreSearchableTemplate(
           {
             templateId: item.templateId,
-            title: [item.title, item.titleEn].filter(Boolean).join(" "),
+            title: item.title,
+            titleEn: item.titleEn,
             opaqueTemplateId: true,
             ...resolveFigureDescription(item.description, item.application),
             visualProfile: item.visualProfile,
@@ -394,6 +376,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
           title: item.title,
           ...(item.titleEn ? { titleEn: item.titleEn } : {}),
           retrievalScore: request.browse ? 1 : evidence.score,
+          ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings: [...new Set(review.warnings.map((warning) => warning.message))],
@@ -543,7 +526,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
     if (canonicalJson(binding.plannedSelector) !== canonicalJson(binding.exactSelector)) {
       throw new Error("stale Local Published exact selector changed during materialization");
     }
-    if (!sameNativePath(binding.target, path.join(path.dirname(binding.target), identity.templateId))) {
+    if (!sameNativeTarget(binding.target, path.join(path.dirname(binding.target), identity.templateId))) {
       throw new Error("stale Local Published materialization target name");
     }
     const currentPlan = await context.library.versionedLibrary.planMaterializeRevision({
@@ -614,7 +597,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
   async search(context: ProviderContext, request: SearchRequest) {
     return (await context.catalog.searchAll(request)).map((candidate) => ({
       ...candidate,
-      validationState: legacyValidationStateFromExecutionStatus("not_run"),
+      validationState: legacyValidationState("not_run"),
     }));
   }
 
@@ -657,7 +640,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
   async describe(context: ProviderContext, resolved: ResolvedProviderTemplate) {
     if (resolved.value.kind !== "figureya") throw new Error("invalid FigureYa resolution");
     const { module } = resolved.value;
-    const validationState = legacyValidationStateFromExecutionStatus("not_run");
+    const validationState = legacyValidationState("not_run");
     return {
       code: "figureya_module_described" as const,
       summary: `Loaded commit-pinned FigureYa metadata for ${module.moduleId}.`,
@@ -760,7 +743,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
       throw new Error("stale legacy FigureYa selector was not resolved to SHA-256");
     }
     if (
-      !sameNativePath(
+      !sameNativeTarget(
         binding.target,
         path.join(path.dirname(binding.target), resolved.value.module.moduleId),
       )
@@ -867,7 +850,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
       .filter((candidate) => !official?.isTombstoned(candidate.templateId))
       .map((candidate) => ({
         ...candidate,
-        validationState: legacyValidationStateFromExecutionStatus("not_run"),
+        validationState: legacyValidationState("not_run"),
       }));
   }
 
@@ -905,7 +888,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
   async describe(_context: ProviderContext, resolved: ResolvedProviderTemplate) {
     if (resolved.value.kind !== "module-catalog") throw new Error("invalid module Catalog resolution");
     const { module, catalog } = resolved.value;
-    const validationState = legacyValidationStateFromExecutionStatus("not_run");
+    const validationState = legacyValidationState("not_run");
     return {
       code: "module_catalog_described" as const,
       summary: `Loaded exact personal module ${module.moduleId} from its pinned source and archive commits.`,
@@ -1076,7 +1059,7 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
       throw new Error("personal module materialization mode inventory is stale");
     }
     if (
-      !sameNativePath(
+      !sameNativeTarget(
         binding.target,
         path.join(path.dirname(binding.target), resolved.value.module.moduleId),
       )
@@ -1172,7 +1155,7 @@ async function completePreview(
     byteLength: loaded.bytes.byteLength,
     mimeType: loaded.mimeType as LoadedProviderPreview["mimeType"],
     extension: loaded.extension,
-    sha256: providerSha256(loaded.bytes),
+    sha256: sha256(loaded.bytes),
   };
 }
 
@@ -1371,7 +1354,7 @@ export class DefaultProviderRegistry implements ProviderRegistry {
         revision: await this.get(providerId).revision(context),
       })),
     );
-    const libraryBinding = providerLibraryBindingDigest(context.library);
+    const libraryBinding = libraryBindingDigest(context.library);
     // Bundled catalogs return the same immutable object on every call; hashing their multi-MB
     // canonical JSON once lets repeated stale checks reuse the identical digest.
     const key = canonicalJson({
@@ -1381,23 +1364,21 @@ export class DefaultProviderRegistry implements ProviderRegistry {
     });
     const cached = this.#catalogRevisions.get(key);
     if (cached) return cached;
-    const digest = providerSha256(
-      canonicalJson({
-        schema: "figure-library.search-catalog-revision.v1",
-        providers: unique,
-        libraryBinding,
-        revisions,
-      }),
-    );
+    const digest = canonicalJsonSha256({
+      schema: "figure-library.search-catalog-revision.v1",
+      providers: unique,
+      libraryBinding,
+      revisions,
+    });
     this.#catalogRevisions.set(key, digest);
     while (this.#catalogRevisions.size > 32) this.#catalogRevisions.delete(this.#catalogRevisions.keys().next().value as string);
     return digest;
   }
 
   private revisionDigest(revision: unknown) {
-    if (!revision || typeof revision !== "object") return providerSha256(canonicalJson(revision));
+    if (!revision || typeof revision !== "object") return canonicalJsonSha256(revision);
     let digest = this.#revisionDigests.get(revision);
-    if (!digest) this.#revisionDigests.set(revision, (digest = providerSha256(canonicalJson(revision))));
+    if (!digest) this.#revisionDigests.set(revision, (digest = canonicalJsonSha256(revision)));
     return digest;
   }
 

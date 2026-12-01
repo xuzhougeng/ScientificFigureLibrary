@@ -1,8 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
+import { compareCanonicalStrings } from "./canonical-json.ts";
 
 export const LIBRARY_WRITE_LOCK_OWNER_SCHEMA =
   "figure-library.write-lock-owner.v1" as const;
@@ -22,10 +24,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function withoutDigest<T extends { planDigest?: string }>(value: T) {
   const { planDigest: _planDigest, ...rest } = value;
   return rest;
@@ -43,13 +41,6 @@ async function exists(file: string) {
 
 async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 async function immutableWriteJson(file: string, value: unknown) {
@@ -220,7 +211,7 @@ export async function inspectLibraryWriteLock(
       return {
         directory,
         exists: true,
-        digest: sha256(canonicalJson([entry])),
+        digest: canonicalJsonSha256([entry]),
         entries: [entry],
         ownerValid: false,
         heartbeatValid: false,
@@ -274,7 +265,7 @@ export async function inspectLibraryWriteLock(
       sha256: sha256(bytes),
     });
   }
-  const digest = sha256(canonicalJson(entries));
+  const digest = canonicalJsonSha256(entries);
   let owner: LibraryWriteLockOwnerV1 | undefined;
   let heartbeat: LibraryWriteLockHeartbeatV1 | undefined;
   try {
@@ -504,7 +495,7 @@ export async function planLibraryWriteLockRecovery(options: {
   };
   return {
     ...withoutPlanDigest,
-    planDigest: sha256(canonicalJson(withoutPlanDigest)),
+    planDigest: canonicalJsonSha256(withoutPlanDigest),
   };
 }
 
@@ -515,7 +506,7 @@ function validateRecoveryPlan(plan: LibraryWriteLockRecoveryPlanV1) {
   if (
     typeof plan.planDigest !== "string" ||
     !HASH.test(plan.planDigest) ||
-    sha256(canonicalJson(withoutDigest(plan))) !== plan.planDigest
+    canonicalJsonSha256(withoutDigest(plan)) !== plan.planDigest
   ) {
     throw new Error("invalid write-lock recovery plan digest");
   }

@@ -1,6 +1,6 @@
 import { candidateDomains, DOMAINS, isDomainId, type DomainId } from "../../src/domains.ts";
 import { isPlotFamilyGroup, PLOT_FAMILY_GROUPS, plotFamilyGroups, type PlotFamilyGroup } from "../../src/plot-family-groups.ts";
-import type { Candidate, SearchResult } from "../view.ts";
+import type { Candidate, SearchResult } from "../search-result.ts";
 
 /** The figure-type and research-domain filters currently applied to the gallery. */
 export interface FacetFilter {

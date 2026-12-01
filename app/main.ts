@@ -22,10 +22,10 @@ import {
   renderCandidateCards,
   renderPlotSetBar,
   mountExactPreviewImage,
-  type Candidate,
   type DetailViewElements,
-  type SearchResult,
 } from "./view.ts";
+import { BrowsingSession } from "./browsing-session.ts";
+import type { Candidate, SearchResult } from "./search-result.ts";
 import { VERSION } from "../src/version.ts";
 import {
   applyWorkbenchDisplayMode,
@@ -107,19 +107,17 @@ setButtonContent(reexpand, "expand", "重新展开", {
   title: "从画中画重新展开候选工作台",
 });
 
-let activeResult: SearchResult | undefined;
-let activeResultSetId: string | undefined;
+let browsing = new BrowsingSession();
+type ScopedSelection = { resultSetId: string; candidate: Candidate };
 let activeDetail: DetailViewElements | undefined;
-const pageCache = new Map<number, SearchResult>();
-const selectedCandidates = new Map<string, Candidate>();
 
-const DEFAULT_TITLE = "选择科学绘图模板";
-const DEFAULT_HINT = "点击卡片或标题即可勾选；详情用「查看详情」按钮打开";
-const DEFAULT_EMPTY = "请在对话中上传图片或数据，也可以直接描述想画的图。";
-const SETUP_TITLE = "先完成本机绑定";
-const SETUP_HINT = "绑定完成前请先在对话里指定两个绝对目录";
-const SETUP_EMPTY =
-  "新安装需要先指定全局「绘图仓库」和「本地工作区」两个绝对目录。不要使用当前项目目录，除非你明确指定。Agent 会先给出只读 Plan，确认后再写入本机 locator。";
+const heading = document.querySelector<HTMLElement>("#app h1")!;
+const hint = document.querySelector<HTMLElement>(".hint")!;
+const emptyText = empty.querySelector<HTMLElement>("span:last-child")!;
+const welcomeTitle = heading.textContent!;
+const welcomeHint = hint.textContent!;
+const welcomeMessage = emptyText.textContent!;
+const pagination = document.getElementById("pagination")!;
 
 function parseSetup(content: unknown) {
   if (!content || typeof content !== "object") return undefined;
@@ -147,31 +145,24 @@ function parseSetup(content: unknown) {
   return undefined;
 }
 
-function applyFirstRunSetup(content: unknown, options: { hasCandidates?: boolean } = {}) {
-  const setup = parseSetup(content);
-  const required = setup?.required === true && !options.hasCandidates;
-  root.dataset.setupRequired = required ? "true" : "false";
-  const title = document.querySelector("#app h1");
-  const hint = document.querySelector(".hint");
-  const emptyText = empty.querySelector("span:last-child");
-  if (required) {
-    if (title) title.textContent = SETUP_TITLE;
-    if (hint) hint.textContent = SETUP_HINT;
-    if (emptyText) emptyText.textContent = SETUP_EMPTY;
-    empty.hidden = false;
-    query.textContent = "等待绑定本机目录";
-    status.textContent = "尚未绑定本机绘图仓库或工作区。请在对话中提供两个绝对目录。";
-    return;
-  }
-  if (!options.hasCandidates) {
-    if (title) title.textContent = DEFAULT_TITLE;
-    if (hint) hint.textContent = DEFAULT_HINT;
-    if (emptyText) emptyText.textContent = DEFAULT_EMPTY;
-  }
-}
-
-function selectedIds() {
-  return new Set(selectedCandidates.keys());
+// Setup information may arrive after search via the background status probe.
+// Only an explicit welcome result can take an already-browsed page back to setup.
+function showWelcome(setup: NonNullable<ReturnType<typeof parseSetup>>) {
+  root.dataset.setupRequired = String(setup.required);
+  const missing = setup.missingConfirmations;
+  const directories = missing.length === 1 && missing[0] === "globalLibraryDirectory" ? "全局图库目录"
+    : missing.length === 1 && missing[0] === "localWorkspaceDirectory" ? "本地工作区目录"
+    : "全局图库与本地工作区";
+  heading.textContent = setup.required ? "设置本机图库" : welcomeTitle;
+  hint.textContent = setup.required ? "请回到对话指定目录" : welcomeHint;
+  emptyText.textContent = setup.required
+    ? `请在对话中给出${directories}的完整路径。助手会先列出绑定计划，只有你确认后才会保存。`
+    : welcomeMessage;
+  query.textContent = setup.required ? "尚未完成目录绑定" : "等待对话中的搜索";
+  status.textContent = setup.required ? "不会自动选择当前项目目录。" : "搜索结果会显示在这里。浏览不会选择模板，也不会写入项目。";
+  empty.hidden = false;
+  pagination.hidden = true;
+  plotSetBar.hidden = true;
 }
 
 function refreshPlotSetBar(animateCount = false) {
@@ -179,10 +170,11 @@ function refreshPlotSetBar(animateCount = false) {
     bar: plotSetBar,
     submit: plotSetSubmit,
     countLabel: plotSetCount,
-    selectedCount: selectedCandidates.size,
-    canSubmit: Boolean(activeResult) && updateModelContextAvailable(),
+    selectedCount: browsing.selection.size,
+    canSubmit: Boolean(browsing.current) && updateModelContextAvailable(),
     animateCount,
   });
+  plotSetBar.hidden = !browsing.current?.candidates.length && browsing.selection.size === 0;
 }
 
 function record(value: unknown) {
@@ -220,7 +212,7 @@ async function recordUiEvent(
     | "exact_preview.image_loaded"
     | "exact_preview.image_error"
     | "model_context.updated",
-  candidate: Candidate,
+  { resultSetId, candidate }: ScopedSelection,
   extra: {
     correlationId?: string;
     durationMs?: number;
@@ -228,13 +220,13 @@ async function recordUiEvent(
     previewBytes?: number;
   } = {},
 ) {
-  if (!activeResult || !serverToolsAvailable()) return;
+  if (!serverToolsAvailable()) return;
   try {
     await app.callServerTool({
       name: "figure_library_record_ui_event",
       arguments: {
         event,
-        resultSetId: activeResult.resultSetId,
+        resultSetId,
         candidateId: candidate.candidateId,
         ...extra,
       },
@@ -248,19 +240,18 @@ function updatePagination(result: SearchResult) {
   const pageCount = Math.max(1, Math.ceil(result.pagination.total / result.pagination.pageSize));
   pageStatus.textContent = `第 ${result.pagination.pageIndex || 1} / ${pageCount} 页 · 共 ${result.pagination.total} 个匹配`;
   previous.disabled = result.pagination.pageIndex <= 1;
-  next.disabled = !result.pagination.hasMore;
+  next.disabled = !result.pagination.hasMore || !serverToolsAvailable();
+  pagination.hidden = pageCount === 1;
 }
 
-function render(result: SearchResult) {
-  if (activeDetail?.dialog.open) activeDetail.dialog.close();
-  if (activeResultSetId !== result.resultSetId) {
-    pageCache.clear();
-    selectedCandidates.clear();
-    activeResultSetId = result.resultSetId;
-  }
-  activeResult = result;
-  pageCache.set(result.pagination.pageIndex, result);
-  query.textContent = `“${result.query}” · v${result.libraryVersion} · protocol v${result.materializationProtocolVersion}`;
+function render(result: SearchResult, change: "page" | "thumbnails" = "page") {
+  if (change === "page" && activeDetail?.dialog.open) activeDetail.dialog.close();
+  browsing.show(result);
+  root.dataset.setupRequired = "false";
+  heading.textContent = welcomeTitle;
+  hint.textContent = result.candidates.length ? welcomeHint : "可以回到对话调整搜索";
+  emptyText.textContent = "没有找到匹配的模板。试试更短的图形名称，或请助手列出图库目录供你挑选。";
+  query.textContent = `“${result.query}” · 共 ${result.pagination.total} 个匹配`;
   updatePagination(result);
   renderCandidateCards({
     document,
@@ -268,20 +259,20 @@ function render(result: SearchResult) {
     empty,
     result,
     showSelectionControl: false,
-    selectedIds: selectedIds(),
+    selectedIds: browsing.selection,
     onToggleSelect: (candidate, selected) => {
-      if (selected) selectedCandidates.set(candidate.candidateId, candidate);
-      else selectedCandidates.delete(candidate.candidateId);
+      if (browsing.setSelected(candidate, selected) !== "applied") return;
       refreshPlotSetBar(true);
       announceSelectionChange({
         document,
         region: toastRegion,
         message: selected
-          ? `已选择「${candidate.title}」，共 ${selectedCandidates.size} 项`
-          : `已取消选择「${candidate.title}」，剩余 ${selectedCandidates.size} 项`,
+          ? `已选择「${candidate.title}」，共 ${browsing.selection.size} 项`
+          : `已取消选择「${candidate.title}」，剩余 ${browsing.selection.size} 项`,
       });
     },
     onDetail: (candidate, _elements, opener) => {
+      const selection = { resultSetId: result.resultSetId, candidate };
       activeDetail = openCandidateDetail({
         document,
         candidate,
@@ -294,17 +285,24 @@ function render(result: SearchResult) {
         },
         onClosed: () => {
           activeDetail = undefined;
+          // Late thumbnails replaced the original card, not the user’s focused detail.
+          if (!opener.isConnected && browsing.isShowing(result)) {
+            const card = Array.from(cards.querySelectorAll<HTMLElement>(".card")).find(item => item.dataset.candidateId === candidate.candidateId);
+            card?.querySelector<HTMLButtonElement>(".candidate-action")?.focus();
+          }
         },
-        onRequestExactPreview: (detail) => void loadExactPreview(candidate, detail),
-        onRequestAgentReview: (detail) => void handoffForHeadlessReview(candidate, detail),
+        onRequestExactPreview: (detail) => void loadExactPreview(selection, detail),
+        onRequestAgentReview: (detail) => void handoffForHeadlessReview(selection, detail),
       });
     },
   });
+  if (change === "thumbnails") return; // Do not reset an in-flight handoff or replace its feedback.
   status.textContent = serverToolsAvailable()
     ? "点击标题或空白处选择，查看详情用于浏览。以已选标记和计数为准；工具审批不代表已选模板。"
     : updateModelContextAvailable()
       ? "当前 Host 未提供 serverTools；点击卡片或标题勾选 1 到 8 个模板交给 Agent 绘制，或打开详情做单张审核。"
       : "当前 Host 既未提供 serverTools，也未提供 updateModelContext；只能浏览当前页基础详情。";
+  if (!result.candidates.length) status.textContent = "这次关键词搜索没有匹配，不代表图库没有这种图。";
   if (result.diagnosticsDegraded) {
     status.textContent += " 诊断日志处于降级状态。";
   }
@@ -312,11 +310,11 @@ function render(result: SearchResult) {
 }
 
 async function submitPlotSet() {
-  if (!activeResult || !updateModelContextAvailable()) {
+  if (!browsing.current || !updateModelContextAvailable()) {
     status.textContent = "当前 Host 无法通过 updateModelContext 交接多选结果。";
     return;
   }
-  const chosen = [...selectedCandidates.values()];
+  const chosen = [...browsing.selection.values()];
   if (chosen.length < 1 || chosen.length > 8) {
     status.textContent = "请选择 1 到 8 个模板后再交给 Agent 绘制。";
     return;
@@ -325,7 +323,7 @@ async function submitPlotSet() {
   setButtonContent(plotSetSubmit, "loader", "正在交给 Agent…", { spinning: true });
   try {
     await updateModelContextForPlotSet({
-      resultSetId: activeResult.resultSetId,
+      resultSetId: browsing.current.resultSetId,
       candidates: chosen,
       updateModelContext: (input) => app.updateModelContext(input),
     });
@@ -339,16 +337,15 @@ async function submitPlotSet() {
 }
 
 async function handoffForHeadlessReview(
-  candidate: Candidate,
+  { resultSetId, candidate }: ScopedSelection,
   elements: DetailViewElements,
 ) {
-  if (!activeResult || serverToolsAvailable() || !updateModelContextAvailable()) {
+  if (serverToolsAvailable() || !updateModelContextAvailable()) {
     elements.confirmButton.disabled = true;
     elements.status.textContent =
       "当前 Host 无法通过 updateModelContext 交接选择；未启动 Agent 审核。";
     return;
   }
-  const resultSetId = activeResult.resultSetId;
   elements.confirmButton.disabled = true;
   setButtonContent(elements.confirmButton, "loader", "正在交给 Agent…", { spinning: true });
   elements.status.textContent =
@@ -374,13 +371,14 @@ async function handoffForHeadlessReview(
 }
 
 async function publishSelection(
-  candidate: Candidate,
+  selection: ScopedSelection,
   previewReceipt: string,
   confirmationMode: string,
   previewSha256: string,
 ) {
+  const { resultSetId, candidate } = selection;
   const markdown = buildPlotTaskHandoff({
-    resultSetId: activeResultSetId ?? "unknown",
+    resultSetId,
     candidates: [candidate],
     preview: {
       previewReceipt,
@@ -390,7 +388,7 @@ async function publishSelection(
   });
   if (app.getHostCapabilities()?.updateModelContext?.text) {
     await app.updateModelContext({ content: [{ type: "text", text: markdown }] });
-    await recordUiEvent("model_context.updated", candidate, {
+    await recordUiEvent("model_context.updated", selection, {
       payloadBytes: new TextEncoder().encode(markdown).byteLength,
     });
     status.textContent = `已确认 ${candidate.templateId}，并把一次性选择凭证交给 Agent。`;
@@ -402,7 +400,7 @@ async function publishSelection(
 }
 
 async function confirmCandidate(
-  candidate: Candidate,
+  selection: ScopedSelection,
   elements: DetailViewElements,
   previewChallenge: string,
   previewSha256: string,
@@ -436,7 +434,7 @@ async function confirmCandidate(
   elements.confirmButton.setAttribute("aria-pressed", "true");
   try {
     const handedOff = await publishSelection(
-      candidate,
+      selection,
       previewReceipt,
       confirmationMode,
       previewSha256,
@@ -448,12 +446,13 @@ async function confirmCandidate(
     console.error(error);
     elements.status.textContent =
       "确认凭证已签发，但 Host 上下文更新失败。不要重复确认；请复制侧栏状态中的凭证交给 Agent。";
-    status.textContent = `已确认 ${candidate.templateId}，但 Host 上下文更新失败。一次性凭证：${previewReceipt}`;
+    status.textContent = `已确认 ${selection.candidate.templateId}，但 Host 上下文更新失败。一次性凭证：${previewReceipt}`;
   }
 }
 
-async function loadExactPreview(candidate: Candidate, elements: DetailViewElements) {
-  if (!activeResult || !serverToolsAvailable()) {
+async function loadExactPreview(selection: ScopedSelection, elements: DetailViewElements) {
+  const { resultSetId, candidate } = selection;
+  if (!serverToolsAvailable()) {
     elements.status.textContent = "当前 Host 不支持 App→Server Tool，无法形成用户可见确认。";
     return;
   }
@@ -469,7 +468,7 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
     const result = await app.callServerTool({
       name: "figure_library_preview_exact",
       arguments: {
-        resultSetId: activeResult.resultSetId,
+        resultSetId,
         providerId: candidate.providerId,
         exactSelector: candidate.exactSelector,
       },
@@ -493,7 +492,7 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
       dataUrl: exact.previewDataUrl,
       alt: `${candidate.title} 精确预览`,
       onLoaded: () => {
-        void recordUiEvent("exact_preview.image_loaded", candidate, {
+        void recordUiEvent("exact_preview.image_loaded", selection, {
           correlationId,
           durationMs: performance.now() - operationStartedAt,
           previewBytes,
@@ -501,12 +500,12 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
         setButtonContent(elements.exactPreviewButton, "check", "精确预览已加载");
         setButtonContent(elements.confirmButton, "send", "确认并交给 Agent");
         elements.confirmButton.onclick = () =>
-          void confirmCandidate(candidate, elements, exact.previewChallenge, previewSha256);
+          void confirmCandidate(selection, elements, exact.previewChallenge, previewSha256);
         elements.status.textContent = `精确预览已在侧栏加载。检查图像后再确认 ${candidate.templateId}。`;
         status.textContent = "精确预览已加载；等待用户在详情中确认。";
       },
       onError: () => {
-        void recordUiEvent("exact_preview.image_error", candidate, {
+        void recordUiEvent("exact_preview.image_error", selection, {
           correlationId,
           durationMs: performance.now() - operationStartedAt,
           previewBytes,
@@ -526,21 +525,24 @@ async function loadExactPreview(candidate: Candidate, elements: DetailViewElemen
 }
 
 async function loadNextPage() {
-  if (!activeResult?.pagination.nextCursor || !serverToolsAvailable()) return;
+  const from = browsing.current;
+  if (!from?.pagination.nextCursor || !serverToolsAvailable()) return;
   next.disabled = true;
   status.textContent = "正在 App 内加载下一页候选缩略图…";
   try {
     const result = await app.callServerTool({
       name: "figure_library_search_page",
       arguments: {
-        resultSetId: activeResult.resultSetId,
-        cursor: activeResult.pagination.nextCursor,
+        resultSetId: from.resultSetId,
+        cursor: from.pagination.nextCursor,
       },
     });
+    if (!browsing.isShowing(from)) return;
     const parsed = parseSearchToolResult(result);
     if (!parsed) throw new Error("unrecognized search page");
     render(parsed);
   } catch (error) {
+    if (!browsing.isShowing(from)) return;
     console.error(error);
     next.disabled = false;
     status.textContent = "下一页加载失败或结果集已变化；请回到对话重新搜索。";
@@ -548,20 +550,19 @@ async function loadNextPage() {
 }
 
 function loadPreviousPage() {
-  if (!activeResult) return;
-  const cached = pageCache.get(activeResult.pagination.pageIndex - 1);
+  const cached = browsing.previousPage;
   if (cached) render(cached);
 }
 
 function pipSummaryText() {
-  const pageCount = activeResult
-    ? Math.max(1, Math.ceil(activeResult.pagination.total / activeResult.pagination.pageSize))
+  const pageCount = browsing.current
+    ? Math.max(1, Math.ceil(browsing.current.pagination.total / browsing.current.pagination.pageSize))
     : undefined;
   return compactWorkbenchSummary({
-    query: activeResult?.query ?? query.textContent ?? "",
-    pageIndex: activeResult?.pagination.pageIndex,
+    query: browsing.current?.query ?? query.textContent ?? "",
+    pageIndex: browsing.current?.pagination.pageIndex,
     pageCount,
-    selectedTitles: [...selectedCandidates.values()].map((candidate) => candidate.title),
+    selectedTitles: [...browsing.selection.values()].map((candidate) => candidate.title),
   });
 }
 
@@ -618,9 +619,13 @@ expandBrowse.addEventListener("click", () => void requestWorkbenchMode("fullscre
 keepVisible.addEventListener("click", () => void requestWorkbenchMode("pip"));
 reexpand.addEventListener("click", () => void requestWorkbenchMode("fullscreen"));
 
-const searchResults = createSearchResultReceiver({ current: () => activeResult, render });
+const receivePages = () => createSearchResultReceiver({ current: () => browsing.current, render });
+let searchResults = receivePages();
+let receivedWelcome = false;
 
 function hydrateInitialHostResult() {
+  // A fresh explicit welcome supersedes any initial globals left by a previous search.
+  if (receivedWelcome && !browsing.current) return;
   const host = window as unknown as { openai?: unknown };
   let globals: unknown;
   try { globals = host.openai; } catch { return; }
@@ -636,8 +641,16 @@ app.ontoolinput = (input) => {
   if (typeof request.query === "string") query.textContent = `“${request.query}”`;
 };
 app.ontoolresult = (result) => {
-  const parsed = searchResults.notification(result);
-  applyFirstRunSetup(result.structuredContent, { hasCandidates: Boolean(parsed?.candidates.length) });
+  if (searchResults.notification(result) || result.isError) return;
+  const setup = parseSetup(result.structuredContent);
+  if (!setup) return;
+  receivedWelcome = true;
+  if (activeDetail?.dialog.open) activeDetail.dialog.close();
+  browsing = new BrowsingSession();
+  searchResults = receivePages();
+  cards.replaceChildren();
+  refreshPlotSetBar();
+  showWelcome(setup);
 };
 app.onhostcontextchanged = applyHostContext;
 
@@ -660,7 +673,10 @@ app
     if (serverToolsAvailable()) {
       void app
         .callServerTool({ name: "figure_library_source_status", arguments: {} })
-        .then((result) => applyFirstRunSetup(result.structuredContent))
+        .then((result) => {
+          const setup = parseSetup(result.structuredContent);
+          if (setup && !browsing.current && !receivedWelcome && !result.isError) showWelcome(setup);
+        })
         .catch((error: unknown) => console.warn("first-run status failed", error));
     } else {
       status.textContent = updateModelContextAvailable()

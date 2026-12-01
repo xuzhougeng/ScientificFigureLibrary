@@ -1,4 +1,4 @@
-import type { Candidate } from "./view.ts";
+import type { Candidate } from "./search-result.ts";
 
 export function buildHeadlessReviewHandoff(options: {
   resultSetId: string;

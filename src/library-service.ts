@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { legacyValidationState, type ValidationStateV1 } from "./validation-state.ts";
+import { canonicalJsonSha256, sha256 as sha256Hex } from "./digests.ts";
 import { CustomTagStore, customTagKey } from "./local/custom-tags.ts";
 import { FavoriteStore } from "./local/favorites.ts";
 import { createGalleryCache } from "./local/gallery-cache.ts";
@@ -6,10 +7,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import {
-  buildSearchIntent,
-  CatalogIndex,
-} from "./catalog.ts";
+import { CatalogIndex } from "./catalog.ts";
+import { buildSearchIntent, normalizeSearchText, rankProviderCandidates } from "./search-ranking.ts";
 import { defineBundleOperations } from "./bundle-tools.ts";
 import { inspectLibraryWriteLock } from "./cross-runtime-lock.ts";
 import {
@@ -31,7 +30,6 @@ import { createRuntimeProviderController } from "./provider-runtime.ts";
 import {
   PublicCatalogProviderAdapter,
 } from "./public-catalog-provider.ts";
-import { canonicalJson } from "./canonical-json.ts";
 import {
   DiagnosticsManager,
   UI_DIAGNOSTIC_EVENTS,
@@ -41,20 +39,12 @@ import {
   PreviewConfirmationStore,
   PreviewProtocolError,
 } from "./preview-confirmation.ts";
+import { loadProviderPreview } from "./preview-service.ts";
 import {
-  libraryBindingDigest,
-  loadProviderPreview,
-  sha256,
-} from "./preview-service.ts";
-import {
-  SEARCH_CONCURRENCY,
   SEARCH_MAX_PAGE_DATA_URL_BYTES,
   SEARCH_MAX_DATA_URL_BYTES,
-  mapPool,
-  searchPreviewPageRemainingMs,
   prepareThumbnailImage,
   prepareTransportImage,
-  searchPerImageBudget,
   singlePreviewBudget,
 } from "./transport-image.ts";
 import { assertExactTemplateSelector, exactSelectorDigest, FIGUREYA_PROVIDER_ID } from "./providers.ts";
@@ -75,6 +65,7 @@ import {
   createProviderContext,
   UnavailableProviderAdapter,
   type MutableProviderRegistry,
+  libraryBindingDigest,
   type ProviderRegistry,
 } from "./provider-registry.ts";
 import { BundledProviderPreferenceStore } from "./bundled-provider-preferences.ts";
@@ -83,23 +74,22 @@ import type {
   ExactTemplateSelector,
   SearchRequest,
   TemplateCandidate,
-  ValidationStateSummaryV1,
 } from "./types.ts";
-import { legacyValidationStateFromExecutionStatus, VersionedTemplateLibrary } from "./versioned-library.ts";
+import { VersionedTemplateLibrary } from "./versioned-library.ts";
 import { VERSION } from "./version.ts";
-import { outcome, terminal } from "./tool-outcome.ts";
+import { outcome, outcomeText, terminal } from "./tool-outcome.ts";
 import { defineGuidanceOperations } from "./guidance.ts";
 import type { LocalOperations } from "./local/contracts.ts";
 import { createReferenceCache } from "./local/reference-cache.ts";
 import { LocalThumbnailStore } from "./local/thumbnails.ts";
 import { OperationRegistry, resourceTemplate } from "./service/operations.ts";
 import {
-  candidateImageUri,
   CANDIDATE_IMAGE_URI_TEMPLATE,
   MAX_CANDIDATE_IMAGES,
   defineCandidateImages,
   scopedCandidateId,
 } from "./candidate-images.ts";
+import { prepareCandidateImages, prepareCandidatePage } from "./candidate-thumbnails.ts";
 import { defineCatalogListing, facet as facetCounts, type Facet } from "./catalog-listing.ts";
 import { candidateDomains, DOMAIN_IDS, type DomainId } from "./domains.ts";
 import { inPlotFamilyGroup, PLOT_FAMILY_GROUP_IDS, plotFamilyGroups, type PlotFamilyGroup } from "./plot-family-groups.ts";
@@ -191,18 +181,8 @@ function failed(prefix: string, error: unknown): CallToolResult {
   return terminal(outcome("failed", "operation_failed", `${prefix}: ${message}`));
 }
 
-function compatibilityValidationState(
-  executionStatus: TemplateCandidate["executionStatus"],
-): ValidationStateSummaryV1 {
-  return legacyValidationStateFromExecutionStatus(
-    executionStatus === "passed" || executionStatus === "failed"
-      ? executionStatus
-      : "not_run",
-  );
-}
-
 function candidateValidationState(candidate: TemplateCandidate) {
-  return candidate.validationState ?? compatibilityValidationState(candidate.executionStatus);
+  return candidate.validationState ?? legacyValidationState(candidate.executionStatus);
 }
 
 function sourcePackForProvider(providerId: string) {
@@ -242,7 +222,7 @@ function headlessPlotTaskItem(candidate: TemplateCandidate) {
   };
 }
 
-function validationStateText(state: ValidationStateSummaryV1) {
+function validationStateText(state: ValidationStateV1) {
   return [
     `plotExecution=${state.plotExecution.status} (scope=${state.plotExecution.scope})`,
     `upstreamWorkflow=${state.upstreamWorkflow.status} (scope=${
@@ -285,6 +265,7 @@ function candidateText(candidates: Array<TemplateCandidate & { candidateId: stri
       ...(candidate.materializationModes?.length
         ? [`   MATERIALIZATION_MODES: ${candidate.materializationModes.join(", ")}`]
         : []),
+      ...(candidate.matchEvidence ? [`   MATCH_EVIDENCE: ${JSON.stringify(candidate.matchEvidence)}`] : []),
       `   REASONS: ${candidate.reasons.join("; ") || "catalog metadata match"}`,
       ...(candidate.warnings.length
         ? [`   WARNINGS: ${candidate.warnings.join("; ")}`]
@@ -309,199 +290,23 @@ type ParsedSearchInput = Omit<z.infer<typeof SearchInput>, "providerIds" | "resu
 const templateKey = (providerId: string, templateId: string) => `${providerId} ${templateId}`;
 
 function searchQueryDigest(input: ParsedSearchInput) {
-  return sha256(
-    canonicalJson({
-      schema: "figure-library.search-query.v1",
-      query: input.query,
-      dataProfile: input.dataProfile ?? null,
-      visualProfile: input.visualProfile ?? null,
-      assetKind: input.assetKind ?? null,
-      language: input.language ?? null,
-      plotFamily: input.plotFamily ?? null,
-      reviewStatus: input.reviewStatus ?? null,
-      codeStatus: input.codeStatus ?? null,
-      providerIds: [...input.providerIds].sort(),
-      limit: input.limit,
-      browse: input.browse === true,
-      ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
-      ...(input.domain ? { domain: input.domain } : {}),
-      ...(input.templateKeys ? { templateKeys: [...input.templateKeys].sort() } : {}),
-    }),
-  );
-}
-
-function transportPreviewStatus(reason: string): TemplateCandidate["previewStatus"] {
-  if (reason === "unsupported") return "unsupported";
-  if (reason === "too_large" || reason === "unsafe_pixels") return "too_large";
-  return "unreadable";
-}
-
-function searchPageInlineBytes(candidates: TemplateCandidate[]) {
-  return candidates.reduce(
-    (sum, candidate) => sum + (candidate.previewDataUrl ? candidate.previewDataUrl.length : 0),
-    0,
-  );
-}
-
-function searchPreviewUnavailable(
-  candidate: TemplateCandidate,
-  status: NonNullable<TemplateCandidate["previewStatus"]> = "missing",
-): TemplateCandidate {
-  return {
-    ...candidate,
-    searchPreviewAvailable: false,
-    searchPreviewStatus: status,
-    ...(candidate.searchPreviewAvailable === undefined ? { previewStatus: status } : {}),
-  };
-}
-
-async function hydrateCandidatePreviews(options: {
-  candidates: TemplateCandidate[];
-  context: CurrentLibraryContext;
-  index: CatalogIndex;
-  registry: ProviderRegistry;
-  moduleCatalogs?: ReadonlyMap<string, import("./module-catalog.ts").ModuleCatalogIndex>;
-  perImageBudget?: number;
-  /** Local web client: register a URL thumbnail instead of inlining a data URL. */
-  thumbnails?: LocalThumbnailStore;
-}) {
-  const needed = options.candidates.filter(
-    (candidate) => candidate.searchPreviewAvailable ?? candidate.previewAvailable,
-  ).length;
-  let perImageBudget = options.perImageBudget ?? searchPerImageBudget(needed);
-  const hydrateOnce = (budget: number): Promise<TemplateCandidate[]> => {
-    const startedAt = Date.now();
-    return mapPool(options.candidates, SEARCH_CONCURRENCY, async (candidate): Promise<TemplateCandidate> => {
-      if (!candidate.previewAvailable) {
-        if (!(candidate.searchPreviewAvailable ?? false)) {
-          return {
-            ...candidate,
-            previewStatus: "missing" as const,
-            searchPreviewStatus: "missing" as const,
-            previewRef: undefined,
-          };
-        }
-      }
-      if (candidate.searchPreviewAvailable === false) {
-        return { ...candidate, searchPreviewStatus: "missing" as const };
-      }
-      const remaining = searchPreviewPageRemainingMs(startedAt);
-      if (remaining <= 0) return searchPreviewUnavailable(candidate);
-      try {
-        const hydrate = (async (): Promise<TemplateCandidate> => {
-        const preview = await loadProviderPreview({
-          context: options.context,
-          index: options.index,
-          providerId: candidate.providerId,
-          exactSelector: candidate.exactSelector,
-          registry: options.registry,
-          moduleCatalogs: options.moduleCatalogs,
-          purpose: "search",
-        });
-        const transport = options.thumbnails
-          ? await prepareThumbnailImage({
-              sourceBytes: preview.bytes,
-              sourceSha256: preview.sha256,
-              libraryRoot: options.context.snapshot.root,
-            })
-          : await prepareTransportImage({
-              sourceBytes: preview.bytes,
-              sourceMime: preview.mimeType,
-              sourceSha256: preview.sha256,
-              purpose: "SearchCard",
-              maxDataUrlBytes: budget,
-              libraryRoot: options.context.snapshot.root,
-            });
-        if (!transport.ok) {
-          return searchPreviewUnavailable(candidate, transportPreviewStatus(transport.reason));
-        }
-        return {
-          ...candidate,
-          ...(candidate.searchPreviewAvailable === undefined
-            ? { previewStatus: "ready" as const }
-            : {}),
-          searchPreviewStatus: "ready" as const,
-          ...(options.thumbnails
-            ? { previewUrl: options.thumbnails.register(transport.transportBytes, transport.transportMime) }
-            : { previewDataUrl: transport.dataUrl }),
-          previewMimeType: preview.mimeType,
-          previewByteLength: preview.byteLength,
-          previewSha256: preview.sha256,
-        };
-        })();
-        void hydrate.catch(() => undefined);
-        return await Promise.race([
-          hydrate,
-          new Promise<TemplateCandidate>((resolve) => {
-            const timer = setTimeout(() => resolve(searchPreviewUnavailable(candidate)), remaining);
-            timer.unref?.();
-          }),
-        ]);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const previewStatus: NonNullable<TemplateCandidate["previewStatus"]> = message.includes(
-          "unsupported",
-        )
-          ? "unsupported"
-          : message.includes("no preview")
-            ? "missing"
-            : "unreadable";
-        return searchPreviewUnavailable(candidate, previewStatus);
-      }
-    });
-  };
-
-  let output = await hydrateOnce(perImageBudget);
-  while (
-    searchPageInlineBytes(output) > SEARCH_MAX_PAGE_DATA_URL_BYTES &&
-    perImageBudget > 32 * 1024
-  ) {
-    perImageBudget = Math.max(32 * 1024, Math.floor(perImageBudget / 2));
-    output = await hydrateOnce(perImageBudget);
-  }
-  if (searchPageInlineBytes(output) > SEARCH_MAX_PAGE_DATA_URL_BYTES) {
-    let remaining = searchPageInlineBytes(output);
-    for (let index = output.length - 1; index >= 0 && remaining > SEARCH_MAX_PAGE_DATA_URL_BYTES; index -= 1) {
-      const candidate = output[index];
-      if (!candidate?.previewDataUrl) continue;
-      remaining -= candidate.previewDataUrl.length;
-      output[index] = {
-        ...candidate,
-        searchPreviewAvailable: false,
-        searchPreviewStatus: "too_large" as const,
-        ...(candidate.searchPreviewAvailable === undefined
-          ? { previewStatus: "too_large" as const }
-          : {}),
-        previewDataUrl: undefined,
-      };
-    }
-  }
-  return output;
-}
-
-function splitCandidatePage(resultSetId: string, candidates: TemplateCandidate[]) {
-  const candidatePreviews: Record<
-    string,
-    ({ previewDataUrl: string } | { previewUrl: string }) & {
-      previewMimeType?: string;
-      previewByteLength?: number;
-      previewSha256?: string;
-    }
-  > = {};
-  const visibleCandidates = candidates.map((candidate) => {
-    const candidateId = scopedCandidateId(resultSetId, candidate);
-    const { previewDataUrl, previewUrl, ...visible } = candidate;
-    if (previewDataUrl || previewUrl) {
-      candidatePreviews[candidateId] = {
-        ...(previewDataUrl ? { previewDataUrl } : { previewUrl: previewUrl! }),
-        previewMimeType: candidate.previewMimeType,
-        previewByteLength: candidate.previewByteLength,
-        previewSha256: candidate.previewSha256,
-      };
-    }
-    return { ...visible, candidateId, ...(previewDataUrl || previewUrl ? { thumbnailUri: candidateImageUri(resultSetId, candidateId) } : {}) };
+  return canonicalJsonSha256({
+    schema: "figure-library.search-query.v1",
+    query: input.query,
+    dataProfile: input.dataProfile ?? null,
+    visualProfile: input.visualProfile ?? null,
+    assetKind: input.assetKind ?? null,
+    language: input.language ?? null,
+    plotFamily: input.plotFamily ?? null,
+    reviewStatus: input.reviewStatus ?? null,
+    codeStatus: input.codeStatus ?? null,
+    providerIds: [...input.providerIds].sort(),
+    limit: input.limit,
+    browse: input.browse === true,
+    ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
+    ...(input.domain ? { domain: input.domain } : {}),
+    ...(input.templateKeys ? { templateKeys: [...input.templateKeys].sort() } : {}),
   });
-  return { visibleCandidates, candidatePreviews };
 }
 
 function previewFailure(prefix: string, error: unknown): CallToolResult {
@@ -566,7 +371,7 @@ interface SearchSessionState {
     string,
     { health: "degraded" | "corrupt"; errorCode: string; safeMessage: string }
   >;
-  candidateIds: Set<string>;
+  candidatesById: Map<string, TemplateCandidate>;
   /** Group and domain counts over the matches before the group/domain filters, so a client can offer them as facets. */
   facets: { familyGroup: Facet; domain: Facet };
   /** Created by figure_library_list_catalog; may be continued by offset. */
@@ -580,7 +385,7 @@ export interface LibraryServiceOptions {
   personalModuleRoot?: string;
   officialOpenFigure?: import("./open-figure-official-source.ts").OfficialOpenFigureSourceManager;
   /** Internal transport injection for deterministic publication integration tests. */
-  openFigurePr?: { ghRunner: import("./github-publication-tools.ts").GhRunner; receiptDirectory: string };
+  openFigurePr?: { ghRunner: import("./github-client.ts").GhRunner; receiptDirectory: string };
 }
 
 export async function createLibraryService(options: LibraryServiceOptions = {}) {
@@ -609,11 +414,10 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
   const liveModuleCatalogs = () => providerController?.getModuleCatalogs();
   const runtime = new LibraryRuntime();
   const workspaceRuntime = new WorkspaceRuntime();
-  const previewConfirmations = new PreviewConfirmationStore();
+  const previewConfirmations = new PreviewConfirmationStore<SearchSessionState>();
   const diagnostics = new DiagnosticsManager();
   await diagnostics.start();
   const contexts = new Map<string, CurrentLibraryContext>();
-  const searchSessions = new Map<string, SearchSessionState>();
   const currentLibraries = async () => {
     const snapshot = await runtime.current();
     const existing = contexts.get(snapshot.contextKey);
@@ -695,8 +499,33 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     return galleries;
   };
 
+  function registerSearchResults(
+    results: Omit<SearchSessionState, "candidatesById">,
+    selectorScope: "materialization_modes" | "primary_only",
+  ) {
+    const state: SearchSessionState = { ...results, candidatesById: new Map() };
+    const resultSetId = previewConfirmations.registerResultSet({
+      queryDigest: state.queryDigest,
+      catalogRevision: state.catalogRevision,
+      libraryBindingDigest: state.libraryBindingDigest,
+      providerIds: state.input.providerIds,
+      candidates: state.candidates.map(candidate => ({
+        providerId: candidate.providerId,
+        exactSelector: candidate.exactSelector,
+        ...(selectorScope === "materialization_modes" ? {
+          alternateSelectors: Object.values(candidate.materializationSelectors ?? {}).filter(
+            (selector): selector is ExactTemplateSelector =>
+              selector !== undefined && exactSelectorDigest(selector) !== exactSelectorDigest(candidate.exactSelector),
+          ),
+        } : {}),
+      })),
+    }, state);
+    for (const candidate of state.candidates) state.candidatesById.set(scopedCandidateId(resultSetId, candidate), candidate);
+    return { resultSetId, state };
+  }
+
   const requireSearchState = async (resultSetId: string) => {
-    const state = searchSessions.get(resultSetId);
+    const state = previewConfirmations.sessionForResultSet(resultSetId);
     if (!state) throw new PreviewProtocolError("search_results_stale", "This search result set is unavailable in this session; run a fresh search.");
     const context = await currentLibraries();
     const catalogRevision = await registry.catalogRevision(state.input.providerIds,
@@ -704,30 +533,36 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     previewConfirmations.requireResultSet({ resultSetId, queryDigest: state.queryDigest, catalogRevision, libraryBindingDigest: libraryBindingDigest(context) });
     return { state, context };
   };
+  function selectedCandidates(state: SearchSessionState, candidateIds: readonly string[]) {
+    return candidateIds.map(id => {
+      const candidate = state.candidatesById.get(id);
+      if (!candidate) throw new PreviewProtocolError("preview_selection_mismatch", "A candidate ID does not belong to this result set.");
+      return candidate;
+    });
+  }
   const referenceCache = createReferenceCache({
     registry, context: currentProviderContext,
     candidates: async (resultSetId, candidateIds) => {
       const { state } = await requireSearchState(resultSetId);
-      const byId = new Map(state.candidates.map((item) => [scopedCandidateId(resultSetId, item), item]));
-      return candidateIds.map((candidateId) => {
-        const candidate = byId.get(candidateId);
-        if (!candidate) throw new PreviewProtocolError("preview_selection_mismatch", "A candidate ID does not belong to this result set.");
-        return candidate;
-      });
+      return selectedCandidates(state, candidateIds);
     },
   });
+  function searchThumbnailSource(context: CurrentLibraryContext) {
+    const moduleCatalogs = liveModuleCatalogs();
+    return {
+      libraryRoot: context.snapshot.root,
+      load: (candidate: TemplateCandidate) => loadProviderPreview({
+        context, index, registry, moduleCatalogs, purpose: "search",
+        providerId: candidate.providerId, exactSelector: candidate.exactSelector,
+      }),
+    };
+  }
   defineCandidateImages(operations, {
     failure: previewFailure,
     load: async (resultSetId, candidateIds) => {
       const { state, context } = await requireSearchState(resultSetId);
-      const byId = new Map(state.candidates.map((candidate) => [scopedCandidateId(resultSetId, candidate), candidate]));
-      const candidates = candidateIds.map((id) => {
-        const candidate = byId.get(id);
-        if (!candidate) throw new PreviewProtocolError("preview_selection_mismatch", "A candidate ID does not belong to this result set.");
-        return candidate;
-      });
-      const hydrated = await hydrateCandidatePreviews({ candidates, context, index, registry,
-        moduleCatalogs: liveModuleCatalogs(), perImageBudget: searchPerImageBudget(MAX_CANDIDATE_IMAGES) });
+      const candidates = selectedCandidates(state, candidateIds);
+      const hydrated = await prepareCandidateImages(candidates, searchThumbnailSource(context));
       // Catalog/binding changes during image loading must not produce a current-looking response.
       await requireSearchState(resultSetId);
       return hydrated;
@@ -822,19 +657,10 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       options.offset,
       options.offset + options.limit,
     );
-    const hydrated = await hydrateCandidatePreviews({
-      candidates: rawPage,
-      context,
-      index,
-      registry,
-      moduleCatalogs: liveModuleCatalogs(),
-      ...(options.thumbnails ? { thumbnails: options.thumbnails } : {}),
-    });
-    const { visibleCandidates, candidatePreviews } = splitCandidatePage(
-      options.resultSetId,
-      hydrated,
+    const { visibleCandidates, candidatePreviews } = await prepareCandidatePage(
+      options.resultSetId, rawPage, searchThumbnailSource(context), options.thumbnails,
     );
-    const hasMore = options.offset + hydrated.length < options.state.candidates.length;
+    const hasMore = options.offset + visibleCandidates.length < options.state.candidates.length;
     const nextCursor = hasMore
       ? previewConfirmations.createCursor({
           resultSetId: options.resultSetId,
@@ -911,7 +737,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         },
       },
     );
-    const previewBytes = hydrated.reduce(
+    const previewBytes = visibleCandidates.reduce(
       (sum, candidate) => sum + (candidate.previewByteLength ?? 0),
       0,
     );
@@ -952,7 +778,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     thumbnails?: LocalThumbnailStore;
     facets?: boolean;
   }) {
-    const state = searchSessions.get(options.resultSetId);
+    const state = previewConfirmations.sessionForResultSet(options.resultSetId);
     if (!state) {
       throw new PreviewProtocolError(
         "search_results_stale",
@@ -995,7 +821,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
   }) {
     const { parsedInput, explicitlySelected, correlationId, invocationSource, toolName, operationStartedAt } = options;
     if (options.resultSetId) {
-      const state = searchSessions.get(options.resultSetId);
+      const state = previewConfirmations.sessionForResultSet(options.resultSetId);
       if (!state || state.queryDigest !== searchQueryDigest(parsedInput)) throw new Error("The cached publication search is missing or its query/filters changed; create a new Plan.");
       return await buildSearchPage({ resultSetId: options.resultSetId, state, offset: 0, limit: parsedInput.limit, correlationId, invocationSource, toolName, operationStartedAt, thumbnails: options.thumbnails, facets: options.facets });
     }
@@ -1027,6 +853,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const { parsedInput, explicitlySelected, correlationId, invocationSource, toolName } = options;
     const request: SearchRequest = {
       query: parsedInput.query,
+      ...(!parsedInput.browse && !options.catalogListing && { exactQuery: normalizeSearchText(parsedInput.query) }),
       dataProfile: parsedInput.dataProfile,
       visualProfile: parsedInput.visualProfile,
       assetKind: parsedInput.assetKind,
@@ -1109,51 +936,13 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const providerMatches = Object.fromEntries(
       searched.map(({ providerId, candidates }) => [providerId, candidates.length]),
     );
-    const order = new Map(
-      registry.list().map(({ providerId }, index) => [providerId, index]),
-    );
     const matched = searched.flatMap(({ candidates }) => candidates).filter(candidate =>
       !options.favoriteSelector || exactSelectorDigest(candidate.exactSelector) === exactSelectorDigest(options.favoriteSelector));
     if (options.favoriteSelector && !matched.length) {
       throw new Error("收藏的精确版本暂不可用，来源可能已更新或停用。收藏记录已保留；可在图库中查找并收藏新版本。");
     }
-    const ranked = matched.sort((left, right) => {
-      if (parsedInput.browse) {
-        if (left.providerId !== right.providerId) {
-          return (order.get(left.providerId) ?? Number.MAX_SAFE_INTEGER) -
-            (order.get(right.providerId) ?? Number.MAX_SAFE_INTEGER);
-        }
-        return left.templateId.localeCompare(right.templateId);
-      }
-      const score = right.retrievalScore - left.retrievalScore;
-      if (score) return score;
-      if (left.providerId !== right.providerId) {
-        return (order.get(left.providerId) ?? Number.MAX_SAFE_INTEGER) -
-          (order.get(right.providerId) ?? Number.MAX_SAFE_INTEGER);
-      }
-      return left.templateId.localeCompare(right.templateId);
-    });
-    const top = Math.max(ranked[0]?.retrievalScore ?? 1, 0.0001);
-    const normalized = ranked.map((candidate) => ({
-      ...candidate,
-      retrievalScore: parsedInput.browse ? 1 : Math.round((candidate.retrievalScore / top) * 100),
-    }));
-    const resultSetId = previewConfirmations.registerResultSet({
-      queryDigest,
-      catalogRevision,
-      libraryBindingDigest: bindingDigest,
-      providerIds: parsedInput.providerIds,
-      candidates: normalized.map((candidate) => ({
-        providerId: candidate.providerId,
-        exactSelector: candidate.exactSelector,
-        alternateSelectors: Object.values(candidate.materializationSelectors ?? {}).filter(
-          (selector): selector is ExactTemplateSelector =>
-            selector !== undefined &&
-            exactSelectorDigest(selector) !== exactSelectorDigest(candidate.exactSelector),
-        ),
-      })),
-    });
-    const state: SearchSessionState = {
+    const normalized = rankProviderCandidates(matched, registry.list(), request);
+    const { resultSetId, state } = registerSearchResults({
       input: parsedInput,
       request,
       candidates: normalized,
@@ -1162,16 +951,9 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       libraryBindingDigest: bindingDigest,
       providerMatches,
       providerFailures,
-      candidateIds: new Set(normalized.map((candidate) => scopedCandidateId(resultSetId, candidate))),
       facets,
       ...(options.catalogListing ? { catalogListing: true } : {}),
-    };
-    searchSessions.set(resultSetId, state);
-    while (searchSessions.size > 128) {
-      const oldest = searchSessions.keys().next().value as string | undefined;
-      if (!oldest) break;
-      searchSessions.delete(oldest);
-    }
+    }, "materialization_modes");
     await diagnostics.record({
       event: "search.matched",
       correlationId,
@@ -1476,7 +1258,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             const existing = new Uint8Array(await fs.readFile(outputPath));
-            if (createHash("sha256").update(existing).digest("hex") !== sha256) {
+            if (sha256Hex(existing) !== sha256) {
               throw new Error(`refusing to overwrite a different preview: ${outputPath}`);
             }
           }
@@ -1490,18 +1272,12 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           content: [
             {
               type: "text",
-              text: [
-                `OUTCOME: ${responseEnvelope.outcome}`,
-                "TERMINAL: true",
-                "RETRY_SAME_CALL: false",
-                `CODE: ${responseEnvelope.code}`,
-                "NEXT_ACTION: none",
-                responseEnvelope.summary,
+              text: outcomeText(responseEnvelope, [
                 `PROVIDER_ID: ${providerId}`,
                 `EXACT_SELECTOR: ${JSON.stringify(exactSelector)}`,
                 `SHA256: ${sha256}`,
                 `PATH: ${outputPath ?? "not copied"}`,
-              ].join("\n"),
+              ]),
             },
             {
               type: "image",
@@ -1601,19 +1377,13 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       );
       const text = {
         type: "text" as const,
-        text: [
-          `OUTCOME: ${responseEnvelope.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${responseEnvelope.code}`,
-          `NEXT_ACTION: ${responseEnvelope.nextAction}`,
-          responseEnvelope.summary,
+        text: outcomeText(responseEnvelope, [
           `RESULT_SET_ID: ${options.resultSetId}`,
           `PROVIDER_ID: ${options.providerId}`,
           `EXACT_SELECTOR: ${JSON.stringify(options.exactSelector)}`,
           `SHA256: ${preview.sha256}`,
           ...(options.invocationSource === "headless" ? [`PREVIEW_CHALLENGE: ${previewChallenge}`] : []),
-        ].join("\n"),
+        ]),
       };
       const structuredContent = {
         envelope: responseEnvelope,
@@ -1853,7 +1623,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     },
     async ({ resultSetId, selections }): Promise<CallToolResult> => {
       try {
-        const state = searchSessions.get(resultSetId);
+        const state = previewConfirmations.sessionForResultSet(resultSetId);
         if (!state) {
           throw new PreviewProtocolError(
             "search_results_stale",
@@ -2088,8 +1858,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     },
     async (input): Promise<CallToolResult> => {
       try {
-        const state = searchSessions.get(input.resultSetId);
-        if (!state || !state.candidateIds.has(input.candidateId)) {
+        const state = previewConfirmations.sessionForResultSet(input.resultSetId);
+        if (!state || !state.candidatesById.has(input.candidateId)) {
           throw new PreviewProtocolError(
             "search_results_stale",
             "The UI event does not belong to a current result set and candidate.",
@@ -2149,20 +1919,14 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           content: [
             {
               type: "text",
-              text: [
-                `OUTCOME: ${responseEnvelope.outcome}`,
-                "TERMINAL: true",
-                "RETRY_SAME_CALL: false",
-                `CODE: ${responseEnvelope.code}`,
-                `NEXT_ACTION: ${responseEnvelope.nextAction}`,
-                responseEnvelope.summary,
+              text: outcomeText(responseEnvelope, [
                 `BUNDLE_ID: ${result.bundleId}`,
                 `FILE_NAME: ${result.fileName}`,
                 `BYTE_LENGTH: ${result.byteLength}`,
                 `SHA256: ${result.sha256}`,
                 `RESOURCE_URI: ${result.resourceUri}`,
                 ...(result.localPath ? [`LOCAL_PATH: ${result.localPath}`] : []),
-              ].join("\n"),
+              ]),
             },
             {
               type: "resource_link",
@@ -2431,8 +2195,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     figureYa: async () => index,
     openFigure: async () => liveModuleCatalogs()?.get(PERSONAL_MODULE_PROVIDER_ID),
     lookupSearchSession: (resultSetId) => {
-      try { previewConfirmations.getResultSet(resultSetId); } catch { return undefined; }
-      const state = searchSessions.get(resultSetId);
+      const state = previewConfirmations.sessionForResultSet(resultSetId);
       if (!state) return undefined;
       return { queryDigest: state.queryDigest, providerIds: state.input.providerIds, presented: state.presented === true };
     },
@@ -2460,37 +2223,17 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       for (const providerId of parsedInput.providerIds) {
         searched.push(...await registry.get(providerId).search(providerContext, searchRequest));
       }
-      const order = new Map(registry.list().map(({ providerId }, providerIndex) => [providerId, providerIndex]));
-      const ranked = searched.sort((left, right) => {
-        const score = right.retrievalScore - left.retrievalScore;
-        if (score) return score;
-        if (left.providerId !== right.providerId) {
-          return (order.get(left.providerId) ?? Number.MAX_SAFE_INTEGER) -
-            (order.get(right.providerId) ?? Number.MAX_SAFE_INTEGER);
-        }
-        return left.templateId.localeCompare(right.templateId);
-      });
-      const top = Math.max(ranked[0]?.retrievalScore ?? 1, 0.0001);
-      const normalized = ranked.map((candidate) => ({
-        ...candidate,
-        retrievalScore: Math.round((candidate.retrievalScore / top) * 100),
-      }));
-      const candidates = normalized.slice(0, parsedInput.limit).map((candidate) => ({ ...candidate, matchKind: matchKind(candidate) }));
+      const candidates = rankProviderCandidates(searched, registry.list()).slice(0, parsedInput.limit).map((candidate) => ({ ...candidate, matchKind: matchKind(candidate) }));
       const queryDigest = searchQueryDigest(parsedInput);
       const catalogRevision = await registry.catalogRevision(parsedInput.providerIds, providerContext);
       const bindingDigest = libraryBindingDigest(context);
-      const resultSetId = previewConfirmations.registerResultSet({
-        queryDigest, catalogRevision, libraryBindingDigest: bindingDigest, providerIds: parsedInput.providerIds,
-        candidates: candidates.map((candidate) => ({ providerId: candidate.providerId, exactSelector: candidate.exactSelector })),
-      });
-      searchSessions.set(resultSetId, {
+      const { resultSetId } = registerSearchResults({
         input: parsedInput, request: searchRequest, candidates, queryDigest, catalogRevision, libraryBindingDigest: bindingDigest,
         providerMatches: Object.fromEntries(parsedInput.providerIds.map((id) => [id, candidates.filter((c) => c.providerId === id).length])),
-        providerFailures: {}, candidateIds: new Set(candidates.map((candidate) => scopedCandidateId(resultSetId, candidate))),
+        providerFailures: {},
         facets: { familyGroup: [], domain: [] },
         presented: false,
-      });
-      while (searchSessions.size > 128) searchSessions.delete(searchSessions.keys().next().value!);
+      }, "primary_only");
       return { candidates, queryDigest, resultSetId };
     },
   });
@@ -2609,7 +2352,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         ]).parse(raw);
         if (input.action === "remove") await favorites.remove(input.id);
         else if (input.action === "add") {
-          const state = searchSessions.get(input.resultSetId);
+          const state = previewConfirmations.sessionForResultSet(input.resultSetId);
           previewConfirmations.getResultSet(input.resultSetId);
           if (!state || state.libraryBindingDigest !== libraryBindingDigest(await currentLibraries())) {
             throw new Error("图库已切换，请刷新候选后再收藏。");

@@ -1,18 +1,25 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SFL_BRAND_ICON_DATA_URI } from "../brand.ts";
-import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, parseSearchResult, renderCandidateCards, type Candidate, type DetailViewElements, type SearchResult } from "../view.ts";
+import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, renderCandidateCards, type DetailViewElements } from "../view.ts";
+import { BrowsingSession } from "../browsing-session.ts";
+import { MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "../search-result.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { api, call, details, imageData, imageHash, record, records, requireResult, upload } from "./api.ts";
+import { mountImportFiles, syncSavedDirectory } from "./form-defaults.ts";
 import { formatUserNetworkError } from "../../src/process-log.ts";
 import { cacheReferences, planReferenceCopy, referenceStatuses, referenceStatusFacts, referenceStatusIcons, writeReferencePrompts } from "./reference-cache.ts";
 import { setButtonContent } from "../icons.ts";
 import { createCustomTagUI, LOCAL_TAG_PROVIDER } from "./custom-tags.ts";
 import { refreshCacheTasks, watchCacheTasks } from "./cache-tasks.ts";
+import { mountProxySettings } from "./proxy-settings.ts";
+import { mountDetailNavigation } from "./detail-navigation.ts";
 import { mountClientUpdates } from "./updates.ts";
 import { PAGE_STORAGE_KEY, PAGE_TITLES, galleryCacheActionLabel, galleryMissingCount, isPageId, pageHash, prefetchButtonLabel, readSavedPage, type PageId } from "./ui-state.ts";
 import { canonicalJson } from "../../src/canonical-json.ts";
 import { appliedFilter, cardFacetChips, facetLabel, renderFacets, type FacetFilter } from "./facets.ts";
-import { mountColorPanel, type ReferenceCodeColors } from "./colors.ts";
+import type { ReferenceCodeColors } from "../../src/local/reference-cache.ts";
+import { mountColorPanel } from "./colors.ts";
 import "../styles.css";
 import "./styles.css";
 
@@ -28,14 +35,20 @@ function openLockedModal(target: HTMLDialogElement) {
 const titles = PAGE_TITLES;
 let page: PageId = "discover";
 let favorites: Array<Record<string, unknown>> = [];
+let favoriteOpenRequest = 0;
+let lastGalleryFocus: HTMLElement | undefined;
+let galleryReturn: { result: SearchResult; scroll: number; focus?: HTMLElement } | undefined;
+el("discover-page").addEventListener("focusin", event => {
+  if (event.target instanceof HTMLElement) lastGalleryFocus = event.target;
+});
 const failedPrefetchIds = new Set<string>();
-let result: SearchResult | undefined;
+const browsing = new BrowsingSession(MAX_REFERENCE_BATCH);
+let galleryRequest = 0;
 /** Figure-type and domain filters; they persist across searches until cleared. */
 let facetFilter: FacetFilter = {};
-let selected = new Map<string, Candidate>();
-const pages = new Map<number, SearchResult>();
 let editingTemplateId: string | undefined;
-let planAction: (() => Promise<void>) | undefined;
+let importRevision = 0;
+let planAction: { write: () => Promise<CallToolResult>; afterWrite: () => void | Promise<void> } | undefined;
 let pendingMaterialize: { candidate: Candidate; receipt: string; resultSetId: string } | undefined;
 let canShutdown = false;
 let stopped = false;
@@ -54,7 +67,7 @@ const tagUI = createCustomTagUI(document, api, async () => {
   } catch (error) { notify(`标签已保存，但刷新失败：${String(error)}`, true); }
 });
 async function refreshCustomTags() {
-  try { await tagUI.refresh(); } catch (error) { notify(String(error), true); }
+  try { await tagUI.refresh(); refreshFilterControls(); } catch (error) { notify(String(error), true); }
 }
 el("search-custom-tag").onchange = () => void run(search);
 el("library-custom-tag").onchange = () => void run(loadLibrary);
@@ -109,16 +122,37 @@ function persistPage(next: PageId) {
 function storedPage() {
   try { return sessionStorage.getItem(PAGE_STORAGE_KEY); } catch { return null; }
 }
+function updateSetupBanner() {
+  const banner = el("setup-banner");
+  banner.hidden = banner.dataset.needsLibrary !== "true" || !(page === "import" || page === "library");
+}
 async function showPage(next: string) {
   if (!isPageId(next)) return;
+  const previous = page;
+  if (next !== page) {
+    favoriteOpenRequest++;
+    if (page === "discover" && next === "favorites" && browsing.current) {
+      galleryReturn = { result: browsing.current, scroll: window.scrollY, focus: lastGalleryFocus };
+    } else if (next !== "discover") galleryReturn = undefined;
+  }
+  if (page === "import" && next !== page) importRevision++;
   persistPage(next);
+  updateSetupBanner();
   for (const key of Object.keys(titles)) el(`${key}-page`).hidden = key !== page;
-  el("page-title").textContent = titles[page];
+  el("page-title").textContent = page === "import" && editingTemplateId ? "更新参考图" : titles[page];
   document.querySelectorAll<HTMLButtonElement>(".local-sidebar button[data-page]").forEach((item) => item.classList.toggle("active", item.dataset.page === page));
+  if (previous === "favorites" && next === "discover") {
+    const saved = galleryReturn;
+    galleryReturn = undefined;
+    if (saved && browsing.current === saved.result) {
+      if (saved.focus?.isConnected) saved.focus.focus({ preventScroll: true });
+      window.scrollTo(0, saved.scroll);
+    }
+  }
   if (page === "library") await loadLibrary();
   if (page === "favorites" || page === "discover") await loadFavorites();
   if (page === "settings" || page === "galleries" || page === "discover") await loadStatus();
-  if (page === "discover" && !result) await (input("search-query").value.trim() ? search() : loadGallery());
+  if (page === "discover" && !browsing.current) await search();
   if (page === "integrations") await loadIntegrations();
 }
 function favoriteFor(candidate: Candidate) {
@@ -174,11 +208,28 @@ function renderFavorites() {
     const card = node("article", undefined, "favorite-card");
     card.append(node("h2", String(item.title)), node("p", String(item.sourceLabel), "favorite-source"), node("p", String(item.application)));
     const controls = node("div", undefined, "favorite-actions");
-    controls.append(action("查看模板", async () => {
-      const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "url" });
-      displayResult(response);
-      await showPage("discover");
-    }));
+    const open: HTMLButtonElement = action("查看模板", async () => {
+      const request = ++favoriteOpenRequest;
+      const current = () => request === favoriteOpenRequest && page === "favorites" && open.isConnected;
+      try {
+        const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "url" });
+        if (!current()) return;
+        const result = readSearchPage(response);
+        const candidate = result.candidates[0];
+        if (!candidate || result.candidates.length !== 1 || canonicalJson(candidate.exactSelector) !== canonicalJson(item.exactSelector)) {
+          throw new Error("这条收藏的固定版本不可用。");
+        }
+        // This one-item result owns its preview/confirmation; it is not gallery navigation.
+        openLocalDetail(result, candidate, open, () => {
+          if (page === "favorites" && !open.isConnected && !document.querySelector("dialog[open]")) {
+            const replacement = [...list.querySelectorAll<HTMLButtonElement>("[data-open-favorite]")].find(button => button.dataset.openFavorite === item.id);
+            (replacement ?? input("favorites-query")).focus();
+          }
+        });
+      } catch (error) { if (current()) throw error; }
+    });
+    open.dataset.openFavorite = String(item.id);
+    controls.append(open);
     controls.append(action("取消收藏", async () => {
       await api("favorites", { action: "remove", id: item.id });
       await loadFavorites();
@@ -188,19 +239,13 @@ function renderFavorites() {
 }
 input("favorites-query").addEventListener("input", renderFavorites);
 
-function setGallerySyncing(syncing: boolean) {
-  const hasCards = el("cards").childElementCount > 0;
-  el("gallery-loading").hidden = !syncing || hasCards;
-  if (syncing) el("empty").hidden = true;
-  else if (!result || result.candidates.length === 0) el("empty").hidden = false;
-}
 function refreshSelection() {
-  el("selection-bar").hidden = selected.size === 0;
-  el("selection-count").textContent = `已选择 ${selected.size} 张参考`;
+  el("selection-bar").hidden = browsing.selection.size === 0;
+  el("selection-count").textContent = `已选择 ${browsing.selection.size} 张参考`;
 }
 async function refreshReferenceCards(current: SearchResult) {
   const states = await referenceStatuses(current.resultSetId, current.candidates);
-  if (result !== current) return;
+  if (browsing.current !== current) return;
   for (const candidate of current.candidates) {
     const card = [...el("cards").children].find((item) => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
     const state = states.find((item) => item.candidateId === candidate.candidateId);
@@ -220,17 +265,19 @@ async function refreshReferenceCards(current: SearchResult) {
   }
 }
 function referenceChanged(onChanged?: () => void) {
-  if (result) void run(() => refreshReferenceCards(result!));
+  const current = browsing.current;
+  if (current) void run(() => refreshReferenceCards(current));
   onChanged?.();
 }
-async function openReferenceCache(candidates: Candidate[], resultSetId = result?.resultSetId, onChanged?: () => void) {
+async function openReferenceCache(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void) {
   if (!resultSetId) throw new Error("请先检索参考");
   await cacheReferences({ resultSetId, candidates, onChanged: () => referenceChanged(onChanged) });
 }
-async function copyOrCacheReferences(candidates: Candidate[], resultSetId = result?.resultSetId, onChanged?: () => void) {
+async function copyOrCacheReferences(candidates: Candidate[], resultSetId = browsing.current?.resultSetId, onChanged?: () => void, stillOpen = () => true) {
   if (!resultSetId) throw new Error("请先检索参考");
-  if (!candidates.length || candidates.length > 12) throw new Error("请选择 1–12 个参考。");
+  if (!candidates.length || candidates.length > MAX_REFERENCE_BATCH) throw new Error(`请选择 1–${MAX_REFERENCE_BATCH} 个参考。`);
   const plan = planReferenceCopy(candidates, await referenceStatuses(resultSetId, candidates));
+  if (!stillOpen()) return;
   if (plan.needsCache.length) {
     await cacheReferences({
       resultSetId,
@@ -248,107 +295,142 @@ async function copyOrCacheReferences(candidates: Candidate[], resultSetId = resu
   copiedNotice(plan.ready.length, extra);
   return "copied" as const;
 }
+function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement, onClosed?: () => void) {
+  const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save", onClosed,
+    onOpenLink: async (url) => safeLink(url),
+    onRequestExactPreview: view => void exactPreview(parsed.resultSetId, candidate, view, refreshDetailState).catch(error => {
+      if (view.dialog.open) view.status.textContent = `无法加载精确图片：${formatUserNetworkError(error)}`;
+    }),
+    onRequestAgentReview: () => {},
+  });
+  view.dialog.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
+  const colors = mountColorPanel({
+    document,
+    preview: view.preview,
+    hasCode: candidate.codeStatus !== "none",
+    loadCodeColors: () => api<ReferenceCodeColors>("reference-colors", { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }),
+    onCacheCode: (done) => void run(async () => {
+      await openReferenceCache([candidate], parsed.resultSetId, () => { refreshDetailState(); done(); });
+    }),
+  });
+  view.dialog.addEventListener("close", () => colors.dispose(), { once: true });
+  const actions = view.dialog.querySelector(".detail-toolbar-actions")!;
+  const cache = action("下载代码", async () => { await openReferenceCache([candidate], parsed.resultSetId, refreshDetailState); }, true);
+  setButtonContent(cache, "download", "下载代码", { iconOnly: true });
+  cache.disabled = !candidate.materializable;
+  const copy = action("复制提示词", async () => {
+    try {
+      const outcome = await copyOrCacheReferences([candidate], parsed.resultSetId, refreshDetailState, () => view.dialog.open);
+      if (!view.dialog.open) return;
+      view.status.textContent = outcome === "copied"
+        ? "已复制提示词。AI 无法读取本机文件时，请上传提示词列出的材料。"
+        : "未缓存的参考包需要先下载固定版本，完成后会复制提示词。";
+    } catch (error) {
+      view.status.textContent = error instanceof Error ? error.message : String(error);
+      cache.focus();
+    }
+  }, true);
+  setButtonContent(copy, "copy", "复制提示词", { iconOnly: true });
+  const copyImage = action("复制图片", async () => {
+    try {
+      const image = view.preview.querySelector("img");
+      if (!image?.complete || !image.naturalWidth || !image.src.startsWith("data:")) throw new Error("请等待精确图片加载完成后再复制。");
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("当前浏览器不支持复制图片。");
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("图片转换失败")), "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
+    } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
+  }, true);
+  setButtonContent(copyImage, "image", "复制图片", { iconOnly: true });
+  const light = node("span", undefined, "reference-detail-status");
+  light.setAttribute("aria-live", "polite");
+  light.textContent = "…";
+  actions.prepend(favoriteButton(candidate, parsed.resultSetId), light, cache, copy);
+  actions.insertBefore(copyImage, view.closeButton);
+  for (const control of actions.querySelectorAll<HTMLButtonElement>("button")) {
+    control.classList.add("reference-icon-action");
+    control.dataset.tooltip = control.getAttribute("aria-label") ?? control.title;
+    control.removeAttribute("title");
+  }
+  function refreshDetailState() {
+    void (async () => {
+      try {
+        const state = (await referenceStatuses(parsed.resultSetId, [candidate]))[0];
+        if (state && view.dialog.open) {
+          light.replaceChildren(referenceStatusIcons(state, candidate));
+          if ((state.pack || state.archive === "cached") && view.status.textContent === "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。") {
+            view.status.textContent = "图片与参考包已在本地，可复制提示词交给 AI，或将参考保存到项目。";
+          }
+        }
+      } catch { if (view.dialog.open) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
+    })();
+  }
+  refreshDetailState();
+  return view;
+}
+function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement) {
+  const view = openLocalDetail(parsed, candidate, opener, () => queueMicrotask(() => {
+    if (!document.querySelector("dialog[open]") && page === "discover" && opener.isConnected) {
+      opener.scrollIntoView?.({ block: "nearest" });
+    }
+  }));
+  mountDetailNavigation(view.dialog, parsed.candidates.indexOf(candidate), parsed.candidates.length, index => {
+    if (page !== "discover" || !browsing.isShowing(parsed)) return;
+    const next = parsed.candidates[index];
+    const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === next?.candidateId);
+    const nextOpener = card?.querySelector<HTMLButtonElement>(".preview-button");
+    if (!next || !nextOpener) return;
+    // Retire the old DOM and its candidate-bound callbacks first. The target
+    // opens a fresh preview; a late receipt cannot become its save action.
+    view.dialog.addEventListener("close", () => {
+      if (page === "discover" && browsing.isShowing(parsed) && nextOpener.isConnected && !document.querySelector("dialog[open]")) {
+        openGalleryDetail(parsed, next, nextOpener);
+      }
+    }, { once: true });
+    view.dialog.close();
+  });
+}
 function display(parsed: SearchResult) {
-  if (parsed.resultSetId !== result?.resultSetId) { selected = new Map(); pages.clear(); }
-  result = parsed;
-  pages.set(parsed.pagination.pageIndex, parsed);
-  renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: new Set(selected.keys()),
+  browsing.show(parsed);
+  renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: browsing.selection,
     onToggleSelect: (candidate, checked) => {
-      if (checked && selected.size < 12) selected.set(candidate.candidateId, candidate);
-      else selected.delete(candidate.candidateId);
-      if (checked && !selected.has(candidate.candidateId)) { notify("一次最多选择 12 张参考。", true); display(parsed); }
+      if (browsing.setSelected(candidate, checked) === "limit") {
+        notify(`一次最多选择 ${MAX_REFERENCE_BATCH} 张参考。`, true);
+        display(parsed);
+      }
       refreshSelection();
     },
-    onDetail: (candidate, _elements, opener) => {
-      const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save",
-        onOpenLink: async (url) => safeLink(url),
-        onRequestExactPreview: (view) => void run(() => exactPreview(candidate, view, refreshDetailState), view.confirmButton),
-        onRequestAgentReview: () => {},
-      });
-      view.dialog.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
-      const colors = mountColorPanel({
-        document,
-        preview: view.preview,
-        hasCode: candidate.codeStatus !== "none",
-        loadCodeColors: () => api<ReferenceCodeColors>("reference-colors", { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }),
-        onCacheCode: (done) => void run(async () => {
-          await openReferenceCache([candidate], parsed.resultSetId, () => { refreshDetailState(); done(); });
-        }),
-      });
-      view.dialog.addEventListener("close", () => colors.dispose(), { once: true });
-      const actions = view.dialog.querySelector(".detail-toolbar-actions")!;
-      const cache = action("下载代码", async () => { await openReferenceCache([candidate], parsed.resultSetId, refreshDetailState); }, true);
-      setButtonContent(cache, "download", "下载代码", { iconOnly: true });
-      cache.disabled = !candidate.materializable;
-      const copy = action("复制提示词", async () => {
-        try {
-          const outcome = await copyOrCacheReferences([candidate], parsed.resultSetId, refreshDetailState);
-          view.status.textContent = outcome === "copied"
-            ? "已复制提示词。AI 无法读取本机文件时，请上传提示词列出的材料。"
-            : "未缓存的参考包需要先下载固定版本，完成后会复制提示词。";
-        } catch (error) {
-          view.status.textContent = error instanceof Error ? error.message : String(error);
-          cache.focus();
-        }
-      }, true);
-      setButtonContent(copy, "copy", "复制提示词", { iconOnly: true });
-      const copyImage = action("复制图片", async () => {
-        try {
-          const image = view.preview.querySelector("img");
-          if (!image?.complete || !image.naturalWidth || !image.src.startsWith("data:")) throw new Error("请等待精确图片加载完成后再复制。");
-          const canvas = document.createElement("canvas");
-          canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-          const context = canvas.getContext("2d");
-          if (!context) throw new Error("当前浏览器不支持复制图片。");
-          context.drawImage(image, 0, 0);
-          const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("图片转换失败")), "image/png"));
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
-        } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
-      }, true);
-      setButtonContent(copyImage, "image", "复制图片", { iconOnly: true });
-      const light = node("span", undefined, "reference-detail-status");
-      light.setAttribute("aria-live", "polite");
-      light.textContent = "…";
-      actions.prepend(favoriteButton(candidate, parsed.resultSetId), light, cache, copy);
-      actions.insertBefore(copyImage, view.closeButton);
-      for (const control of actions.querySelectorAll<HTMLButtonElement>("button")) {
-        control.classList.add("reference-icon-action");
-        control.dataset.tooltip = control.getAttribute("aria-label") ?? control.title;
-        control.removeAttribute("title");
-      }
-      function refreshDetailState() {
-        void (async () => {
-          try {
-            const state = (await referenceStatuses(parsed.resultSetId, [candidate]))[0];
-            if (state && view.dialog.isConnected) {
-              light.replaceChildren(referenceStatusIcons(state, candidate));
-              if ((state.pack || state.archive === "cached") && view.status.textContent === "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。") {
-                view.status.textContent = "图片与参考包已在本地，可复制提示词交给 AI，或将参考保存到项目。";
-              }
-            }
-          } catch { if (view.dialog.isConnected) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
-        })();
-      }
-      refreshDetailState();
-    },
+    onDetail: (candidate, _elements, opener) => openGalleryDetail(parsed, candidate, opener),
   });
   for (const candidate of parsed.candidates) {
     const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
-    card?.querySelector(".content")?.prepend(favoriteButton(candidate, parsed.resultSetId));
+    card?.querySelector(".topline > div")?.append(favoriteButton(candidate, parsed.resultSetId));
     const facets = cardFacetChips({ document, candidate, onPick: (filter) => applyFacetFilter({ ...facetFilter, ...filter }) });
     if (facets.childElementCount) card?.querySelector(".content")?.append(facets);
   }
   facetFilter = appliedFilter(parsed);
   renderFacets({ document, container: el("facets"), result: parsed, onChange: applyFacetFilter });
   const scope = [facetFilter.domain ? facetLabel("domain", facetFilter.domain) : "", facetFilter.familyGroup ? facetLabel("familyGroup", facetFilter.familyGroup) : ""].filter(Boolean).join(" · ");
-  el("results-title").textContent = parsed.query ? `“${parsed.query}”的候选图片${scope ? `（${scope}）` : ""}` : scope || "图库";
+  el("results-title").textContent = parsed.query ? `“${parsed.query}”的搜索结果` : scope || "参考图";
   el("results-count").textContent = `${parsed.pagination.total} 个结果`;
+  refreshFilterControls();
+  const filtered = Boolean(parsed.query || scope || el<HTMLSelectElement>("search-provider").value || el<HTMLSelectElement>("search-custom-tag").value);
+  el("empty-heading").textContent = filtered ? "没有找到匹配的参考图" : "当前图库还没有参考图";
+  const hasFilters = !button("clear-filters").hidden;
+  button("reset-gallery").hidden = !filtered;
+  button("reset-gallery").textContent = hasFilters ? (parsed.query ? "清除筛选，保留关键词" : "清除筛选") : "修改关键词";
+  button("browse-all").hidden = !parsed.query;
+  button("empty-import").hidden = filtered;
+  el("gallery-error").hidden = true;
   const label = `第 ${parsed.pagination.pageIndex} / ${Math.max(1, Math.ceil(parsed.pagination.total / parsed.pagination.pageSize))} 页`;
-  const prevDisabled = !pages.has(parsed.pagination.pageIndex - 1);
+  const prevDisabled = !browsing.previousPage;
   const nextDisabled = !parsed.pagination.nextCursor;
   document.querySelectorAll<HTMLElement>(".gallery-pagination").forEach((nav) => {
-    nav.hidden = parsed.pagination.total === 0;
+    nav.hidden = parsed.pagination.pageIndex <= 1 && !parsed.pagination.hasMore;
     const pageLabel = nav.querySelector(".page-label");
     const previous = nav.querySelector<HTMLButtonElement>(".page-previous");
     const next = nav.querySelector<HTMLButtonElement>(".page-next");
@@ -362,52 +444,92 @@ function display(parsed: SearchResult) {
     const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
     card?.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
   }
-  void run(() => refreshReferenceCards(parsed));
+  if (parsed.candidates.length) void run(() => refreshReferenceCards(parsed));
 }
-function displayResult(value: CallToolResult) {
+function readSearchPage(value: CallToolResult) {
   requireResult(value);
   const parsed = parseSearchResult(value.structuredContent, value._meta);
   if (!parsed) throw new Error("无法读取候选图片列表");
-  display(parsed);
+  return parsed;
 }
+function displayResult(value: CallToolResult) { display(readSearchPage(value)); }
 function galleryArgs() {
   const provider = el<HTMLSelectElement>("search-provider").value;
   const customTag = el<HTMLSelectElement>("search-custom-tag").value;
   return { limit: 12, thumbnailDelivery: "url", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
 }
+function refreshFilterControls() {
+  const query = input("search-query").value.trim();
+  const provider = el<HTMLSelectElement>("search-provider");
+  const tags = el<HTMLSelectElement>("search-custom-tag");
+  el("data-filter").hidden = !query;
+  el("custom-tag-filter").hidden = tags.options.length <= 1;
+  const labels = [provider.value && provider.selectedOptions[0]?.textContent, tags.value,
+    facetFilter.domain && facetLabel("domain", facetFilter.domain),
+    facetFilter.familyGroup && facetLabel("familyGroup", facetFilter.familyGroup),
+    query && input("search-data").value.trim()].filter(Boolean);
+  el("filter-summary").textContent = labels.length ? ` · ${labels.join("、")}` : "";
+  button("clear-filters").hidden = !labels.length;
+}
+function resetFilters() {
+  el<HTMLSelectElement>("search-provider").value = "";
+  el<HTMLSelectElement>("search-custom-tag").value = "";
+  input("search-data").value = "";
+  facetFilter = {};
+  refreshFilterControls();
+}
 function applyFacetFilter(filter: FacetFilter) {
   facetFilter = filter;
-  void run(async () => {
-    await search();
-    el("results-heading").scrollIntoView({ block: "nearest" });
-  });
-}
-async function loadGallery() {
-  input("search-query").value = "";
-  setGallerySyncing(true);
-  try { displayResult(await api("gallery", galleryArgs())); }
-  finally { if (!result) setGallerySyncing(false); }
+  void run(search);
 }
 async function search() {
+  const request = ++galleryRequest;
   const query = input("search-query").value.trim();
-  if (!query) return loadGallery();
-  setGallerySyncing(true);
+  refreshFilterControls();
+  el("gallery-error").hidden = true;
+  el("empty").hidden = true;
+  el("gallery-loading").hidden = el("cards").childElementCount > 0;
+  el("results-count").textContent = "正在查找…";
+  el("cards").setAttribute("aria-busy", "true");
   try {
-    displayResult(await api("gallery", { ...galleryArgs(), query, ...(input("search-data").value.trim() ? { dataProfile: input("search-data").value.trim() } : {}) }));
-  } finally { if (!result) setGallerySyncing(false); }
+    const response = await api("gallery", { ...galleryArgs(), ...(query && { query }),
+      ...(query && input("search-data").value.trim() && { dataProfile: input("search-data").value.trim() }) });
+    if (request === galleryRequest) displayResult(response);
+  } catch (error) {
+    if (request === galleryRequest) {
+      el("results-count").textContent = browsing.current?.candidates.length ? "仍显示上次结果" : "";
+      el("gallery-error-message").textContent = `图库未能加载：${formatUserNetworkError(error)}`;
+      el("gallery-error").hidden = false;
+    }
+  } finally {
+    if (request === galleryRequest) {
+      el("gallery-loading").hidden = true;
+      el("cards").setAttribute("aria-busy", "false");
+    }
+  }
 }
-async function exactPreview(candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
-  if (!result) return;
-  const resultSetId = result.resultSetId;
+async function exactPreview(resultSetId: string, candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
+  // Each opening owns a fresh dialog, even when the user reopens the same figure.
+  // A late receipt belongs to the dismissed view, not to its replacement.
+  async function callWhileOpen(endpoint: "preview" | "confirm", body: unknown) {
+    if (!view.dialog.open) return;
+    try {
+      const response = await api(endpoint, body);
+      if (view.dialog.open) return requireResult(response);
+    } catch (error) { if (view.dialog.open) throw error; }
+  }
   view.confirmButton.disabled = true;
   view.confirmButton.onclick = null;
-  const preview = requireResult(await api("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector }));
+  const preview = await callWhileOpen("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector });
+  if (!preview) return;
   const image = imageData(preview);
   const sha256 = await imageHash(image.data);
+  if (!view.dialog.open) return;
   if (sha256 !== details(preview).transportSha256) throw new Error("精确图片传输校验失败");
   let loaded = false;
   mountExactPreviewImage({ document, elements: view, dataUrl: image.url, alt: candidate.title,
     onLoaded: () => {
+      if (!view.dialog.open) { view.confirmButton.disabled = true; return; }
       loaded = true;
       setButtonContent(view.confirmButton, "save", "保存到项目", { iconOnly: true });
       view.confirmButton.removeAttribute("title");
@@ -418,9 +540,13 @@ async function exactPreview(candidate: Candidate, view: DetailViewElements, onLo
   });
   view.confirmButton.onclick = () => void run(async () => {
     if (!loaded) throw new Error("请先等待精确图片加载完成");
-    const confirmed = requireResult(await api("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" }));
+    const confirmed = await callWhileOpen("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" });
+    if (!confirmed || !view.dialog.open) return;
     pendingMaterialize = { candidate, receipt: String(details(confirmed).previewReceipt), resultSetId };
     view.dialog.close();
+    const localOnly = candidate.exactSelector.kind === "local-published.v1";
+    input("allow-network").disabled = localOnly;
+    input("allow-network").closest("label")!.hidden = localOnly;
     openLockedModal(dialog("materialize-dialog"));
   }, view.confirmButton);
 }
@@ -430,24 +556,44 @@ function planLine(label: string, value: unknown) {
   line.append(node("strong", label), node("span", typeof value === "string" ? value : JSON.stringify(value)));
   el("plan-summary").append(line);
 }
-function reviewPlan(title: string, response: CallToolResult, apply: () => Promise<void>) {
+function reviewPlan(
+  title: string, response: CallToolResult, command: string, expected: Record<string, unknown>, afterWrite: () => void | Promise<void>, displayTitle?: string,
+) {
+  if (dialog("plan-dialog").open) throw new Error("有另一项操作正在确认。请关闭后重新生成需要的计划。");
   const data = details(requireResult(response));
   const plan = record(data.plan);
   if (typeof plan.planDigest !== "string") throw new Error(String(record(data.envelope).summary ?? "没有生成可执行的计划"));
   el("plan-title").textContent = title;
   el("plan-summary").replaceChildren();
-  planLine("操作", title);
-  planLine("资产名称", record(plan.content).title ?? plan.templateId);
+  button("plan-apply").textContent = `确认：${title}`;
+  button("plan-apply").disabled = false;
+  button("plan-cancel").textContent = "取消";
+  el("plan-feedback").textContent = "";
+  const content = record(plan.content);
+  planLine("资产名称", displayTitle || content.title || plan.templateId);
+  if (command === "figure_library_apply_working_revision" && Array.isArray(content.assets)) {
+    const assets = records(content.assets);
+    planLine("本次草稿", `图片 ${assets.filter(asset => asset.role === "visual").length} 张，代码 ${assets.filter(asset => asset.role === "code").length} 份`);
+    if (content.language && content.language !== "none") planLine("代码语言", content.language);
+    planLine("执行", "仅保存文件，不运行代码。");
+  }
   planLine("图库来源", plan.providerId);
   planLine("清单地址", plan.manifestUrl);
   planLine("目标目录", plan.target ?? plan.libraryDirectory ?? plan.workspaceDirectory ?? plan.directory);
   planLine("网络下载", plan.allowNetwork === undefined ? undefined : plan.allowNetwork ? "允许下载所选固定版本" : "仅使用本地内容");
-  planLine("说明", record(data.envelope).summary);
+  if (command === "figure_library_apply_publish_working_revision") planLine("发布后", "这个版本不可修改；以后仍可编辑草稿，另发新版。");
+  if (command === "figure_library_apply_bind_global" && "expectedTargetMarkerDigest" in plan) {
+    planLine("目录检查", plan.expectedTargetMarkerDigest ? "已识别为现有图库。确认后将使用这个图库。" :
+      "确认后在此登记图库，不会搬移其他目录中的资产。");
+  }
+  if (command === "figure_library_apply_discard_working_revision") planLine("影响", "当前未发布的修改将被丢弃，已发布版本不受影响。");
   const review = record(data.reviewSummary);
   for (const warning of records(review.warnings)) planLine("注意事项", warning.message);
   el("plan-json").textContent = JSON.stringify(data, null, 2);
-  planAction = async () => { await apply(); dialog("plan-dialog").close(); planAction = undefined; await loadStatus(true); };
+  const args = { ...expected, planDigest: plan.planDigest, operationId: crypto.randomUUID() };
+  planAction = { write: () => call(command, args, true), afterWrite };
   openLockedModal(dialog("plan-dialog"));
+  button("plan-cancel").focus();
 }
 async function loadStatus(force = false) {
   if (statusLoaded && !force) return;
@@ -456,16 +602,18 @@ async function loadStatus(force = false) {
   try { await statusPromise; }
   finally { statusPromise = undefined; }
 }
-let networkRevision = "";
+const refreshProxySettings = mountProxySettings(document, api);
 async function refreshStatus() {
   const response = await call("figure_library_source_status");
   if (stopped) return;
   const data = details(response);
   const library = record(data.library);
   const workspace = record(data.workspace);
-  el("setup-banner").hidden = record(data.setup).required !== true;
-  if (library.root && library.directorySource !== "legacy-default") input("library-directory").value = String(library.root);
-  if (workspace.root) input("workspace-directory").value = String(workspace.root);
+  const setup = record(data.setup);
+  updateBinding("library", library.directorySource === "legacy-default" ? "" : String(library.root ?? ""), library.directorySource, setup.libraryBound === true);
+  updateBinding("workspace", String(workspace.root ?? ""), workspace.directorySource, setup.workspaceBound === true);
+  el("setup-banner").dataset.needsLibrary = String(setup.libraryBound === false);
+  updateSetupBanner();
   const state = await api<Record<string, unknown>>("state");
   if (stopped) return;
   canShutdown = state.canShutdown === true;
@@ -473,27 +621,15 @@ async function refreshStatus() {
   el("connection-state").textContent = `本地服务 · ${String(state.version)}`;
   const sourceRows = listedSources(details(await call("figure_library_list_provider_sources")));
   renderSearchProviders(sourceRows);
-  const network = await api<Record<string, unknown>>("network-access");
-  networkRevision = String(network.revision ?? "");
-  input("use-system-proxy").checked = network.useSystemProxy === true;
-  input("https-proxy").value = String(network.httpsProxy || network.detectedProxy || "");
-  const source = String(network.source ?? "off");
-  el("network-access-summary").textContent = source === "off"
-    ? "当前未使用系统代理。"
-    : source === "saved"
-      ? `当前使用已保存的本机代理 ${String(network.activeProxy ?? "")}。`
-      : `当前来自系统设置或环境变量 ${String(network.activeProxy ?? "")}。`;
-  el("network-access-test").textContent = network.configurationError
-    ? `保存的代理地址无效：${String(network.configurationError)}。修正前联网操作会报错。`
-    : network.useSystemProxy === true && !network.activeProxy
-    ? "代理已启用，但没有可用的本地 HTTP 地址；联网操作会报错。"
-    : "已配置不代表连接可用。此用户、此机器上的独立 MCP 进程会在下一次联网操作读取设置；远端或容器进程需单独配置。";
+  await refreshProxySettings();
   const cache = await api<Record<string, unknown>>("preview-cache");
   const cacheStatus = await api<{ providers: Record<string, Record<string, unknown>> }>("gallery-cache/status");
   galleryCacheStatuses = cacheStatus.providers ?? {};
   el("preview-cache-directory").textContent = String(cache.directory ?? "");
   const cacheBytes = Number(cache.bytes ?? 0);
   const cacheCount = Number(cache.fileCount ?? 0);
+  button("clear-cache").hidden = cacheCount <= 0;
+  button("copy-cache-path").hidden = !cache.directory;
   cacheGalleries = records(cache.galleries);
   el("preview-cache-summary").textContent = cache.exists === true && cacheCount > 0
     ? `已缓存 ${cacheCount} 张图片 · ${formatBytes(cacheBytes)}`
@@ -724,33 +860,35 @@ async function changeProvider(title: string, args: Record<string, unknown>) {
     await loadStatus(true);
     return;
   }
-  const plan = record(data.plan);
-  reviewPlan(title, planned, async () => {
-    await call("figure_library_apply_provider_source_change", {
-      planDigest: plan.planDigest,
-      operationId: crypto.randomUUID(),
-      expectedAction: args.action,
-      expectedProviderId: args.expectedProviderId ?? args.providerId,
-    }, true);
+  reviewPlan(title, planned, "figure_library_apply_provider_source_change", { expectedAction: args.action, expectedProviderId: args.expectedProviderId ?? args.providerId }, async () => {
     notify("来源配置已更新。");
-    await loadStatus(true);
   });
 }
-async function bindDirectories() {
-  const libraryDirectory = input("library-directory").value.trim();
-  const localWorkspaceDirectory = input("workspace-directory").value.trim();
-  const planned = await call("figure_library_plan_bind_global", { libraryDirectory, migrationMode: "none" });
-  const plan = record(details(planned).plan);
-  reviewPlan("设置图库存储位置", planned, async () => {
-    await call("figure_library_apply_bind_global", { planDigest: plan.planDigest, operationId: crypto.randomUUID() }, true);
-    // The workspace has its own independent plan and approval.
-    dialog("plan-dialog").close();
-    const workspacePlan = await call("figure_library_plan_bind_workspace", { workspaceDirectory: localWorkspaceDirectory });
-    const prepared = record(details(workspacePlan).plan);
-    setTimeout(() => reviewPlan("绑定本地工作区", workspacePlan, async () => {
-      await call("figure_library_apply_bind_workspace", { planDigest: prepared.planDigest, operationId: crypto.randomUUID() }, true);
-      notify("本机目录已绑定，可以搜索或导入资产。");
-    }), 0);
+type BindingKind = "library" | "workspace";
+function bindingChanged(kind: BindingKind) {
+  const field = input(kind + "-directory");
+  form(kind + "-binding-form").querySelector<HTMLButtonElement>('button[type="submit"]')!.hidden =
+    field.readOnly || !field.value.trim() || (field.dataset.bound === "true" && field.value.trim() === field.defaultValue);
+}
+function updateBinding(kind: BindingKind, saved: string, source: unknown, bound: boolean) {
+  const field = input(kind + "-directory");
+  syncSavedDirectory(field, saved);
+  const fixed = source === "FIGURE_LIBRARY_DIR" || source === "FIGURE_WORKSPACE_DIR" || source === "argument";
+  field.readOnly = fixed;
+  field.dataset.bound = String(bound);
+  button("pick-" + kind + "-directory").hidden = fixed;
+  el(kind + "-binding-state").textContent = fixed ? (bound ? "位置由启动配置指定。" : "启动配置指定的目录不可用，请检查目录后重新启动。") : bound ? "已设置" : saved ? "之前保存的目录不可用，请检查位置。" : "尚未设置";
+  bindingChanged(kind);
+}
+async function bindDirectory(kind: BindingKind) {
+  const directory = input(kind + "-directory").value.trim();
+  const global = kind === "library";
+  const scope = global ? "global" : "workspace";
+  const planned = await call("figure_library_plan_bind_" + scope, global ? { libraryDirectory: directory, migrationMode: "none" } : { workspaceDirectory: directory });
+  reviewPlan(global ? "使用这个图库位置" : "使用这个工作区", planned, "figure_library_apply_bind_" + scope, {}, async () => {
+    const field = input(kind + "-directory");
+    if (field.value.trim() === directory) field.defaultValue = field.value;
+    notify(global ? "图库位置已保存。" : "工作区位置已保存。");
   });
 }
 let libraryLayout = "gallery";
@@ -788,7 +926,7 @@ async function loadLibrary() {
     const row = node("article", undefined, "library-row");
     const info = node("div");
     info.className = "library-info";
-    info.append(node("h3", String(item.title)), node("p", `${item.workingHead ? "有待审阅草稿" : "已发布"} · ${String(item.templateId)}`));
+    info.append(node("h3", String(item.title)), node("p", item.workingHead ? "有待审阅草稿" : "已发布"));
     const preview = action("加载预览…", () => showLibraryDetail(String(item.templateId)), true);
     preview.classList.add("library-preview");
     preview.setAttribute("aria-label", `查看 ${String(item.title)}`);
@@ -824,43 +962,61 @@ async function showLibraryDetail(templateId: string) {
   const review = record(data.workingReview ?? data.publishedReview);
   for (const finding of [...records(review.validationErrors), ...records(review.blockingGates), ...records(review.warnings)]) modal.append(node("p", String(finding.message)));
   for (const asset of records(content.assets).filter((item) => item.role === "code")) {
-    modal.append(action(`查看代码：${String(asset.logicalPath)}`, async () => {
-      const response = requireResult(await api("asset", { templateId, revisionId: content.revisionId, contentDigest: content.contentDigest, logicalPath: asset.logicalPath }));
-      const raw = Uint8Array.from(atob(String(details(response).data)), (char) => char.charCodeAt(0));
-      const pre = node("pre", new TextDecoder().decode(raw));
-      modal.append(pre);
-    }, true));
+    const path = String(asset.logicalPath);
+    const preview = node("pre");
+    preview.hidden = true;
+    const toggle = action(`查看代码：${path}`, async () => {
+      if (!preview.hidden) {
+        preview.hidden = true;
+      } else {
+        if (!preview.hasAttribute("data-loaded")) {
+          const response = requireResult(await api("asset", { templateId, revisionId: content.revisionId, contentDigest: content.contentDigest, logicalPath: path }));
+          const raw = Uint8Array.from(atob(String(details(response).data)), char => char.charCodeAt(0));
+          preview.textContent = new TextDecoder().decode(raw);
+          preview.dataset.loaded = "true";
+        }
+        preview.hidden = false;
+      }
+      toggle.setAttribute("aria-expanded", String(!preview.hidden));
+      toggle.textContent = `${preview.hidden ? "查看" : "收起"}代码：${path}`;
+    }, true);
+    toggle.setAttribute("aria-expanded", "false");
+    modal.append(toggle, preview);
   }
   const actions = node("div", undefined, "dialog-actions");
   actions.append(action("更新图片与代码", async () => {
+    if (form("import-form").querySelector<HTMLInputElement>('[name="title"]')!.value || form("import-form").querySelector<HTMLInputElement>('[name="image"]')!.files?.length) {
+      if (!window.confirm("打开这份参考图进行更新？当前还未提交的表单将被替换。")) return;
+    }
+    form("import-form").reset();
     editingTemplateId = templateId;
+    el("import-mode").textContent = `正在更新「${String(content.title)}」。选择本次完整的图片与代码；之前发布的版本会保留。`;
+    button("cancel-import-edit").hidden = false;
     for (const key of ["title", "description", "application", "dataProfile", "license", "language"]) {
       const field = form("import-form").elements.namedItem(key) as HTMLInputElement | null;
       if (field) field.value = String(content[key] ?? "");
     }
     modal.close();
+    (form("import-form").elements.namedItem("tags") as HTMLInputElement).value = Array.isArray(content.tags) ? content.tags.join(", ") : "";
     await showPage("import");
-    notify("更新这份资产：请选择本次完整的图片和代码，确认后创建新修订。");
   }, true));
   if (data.workingContent) {
     actions.append(action("发布草稿", async () => {
       const planned = await call("figure_library_plan_publish_working_revision", { templateId });
       const plan = record(details(planned).plan);
       modal.close();
-      reviewPlan("发布为不可变版本", planned, async () => {
-        await call("figure_library_apply_publish_working_revision", { planDigest: plan.planDigest, operationId: crypto.randomUUID(), expectedTemplateId: templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, true);
+      reviewPlan("发布为不可变版本", planned, "figure_library_apply_publish_working_revision", { expectedTemplateId: templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, async () => {
         await loadLibrary();
         notify("已发布，普通搜索可以检索到这个版本。");
-      });
+      }, String(content.title ?? ""));
     }));
     actions.append(action("丢弃草稿", async () => {
       const planned = await call("figure_library_plan_discard_working_revision", { templateId });
       const plan = record(details(planned).plan);
       modal.close();
-      reviewPlan("丢弃当前草稿", planned, async () => {
-        await call("figure_library_apply_discard_working_revision", { planDigest: plan.planDigest, operationId: crypto.randomUUID(), expectedTemplateId: templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, true);
+      reviewPlan("丢弃当前草稿", planned, "figure_library_apply_discard_working_revision", { expectedTemplateId: templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, async () => {
         await loadLibrary();
-      });
+      }, String(content.title ?? ""));
     }, true));
   }
   const history = node("details");
@@ -870,59 +1026,114 @@ async function showLibraryDetail(templateId: string) {
   document.body.append(modal);
   openLockedModal(modal);
 }
+mountImportFiles(form("import-form"));
+function resetImport() {
+  editingTemplateId = undefined;
+  form("import-form").reset();
+  el("import-mode").textContent = "先选一张图，可附上对应代码。保存后是草稿，不会执行代码。";
+  button("cancel-import-edit").hidden = true;
+  if (page === "import") el("page-title").textContent = titles.import;
+}
+button("cancel-import-edit").onclick = () => {
+  if (window.confirm("取消这次更新？表单中尚未保存的内容将被清空，图库中的版本不会改变。")) resetImport();
+};
+// A replacement, reset, edit or navigation invalidates any unfinished uploads/plan for the old draft.
+for (const event of ["input", "change", "reset"]) form("import-form").addEventListener(event, () => { importRevision++; });
 async function importAsset() {
+  const revision = ++importRevision, templateId = editingTemplateId;
+  const stillCurrent = () => importRevision === revision && page === "import";
   const fields = new FormData(form("import-form"));
   const image = fields.get("image");
   const code = fields.get("code");
   if (!(image instanceof File) || !image.size || fields.get("confirmed") !== "on") throw new Error("请选择图片并确认资产边界与关联");
   const imagePath = await upload(image);
+  if (!stillCurrent()) return;
   const codePath = code instanceof File && code.size ? await upload(code) : undefined;
+  if (!stillCurrent()) return;
+  const language = codePath ? String(fields.get("language") || "") : "";
   const planned = await call("figure_library_plan_working_revision", {
-    mode: editingTemplateId ? "update" : "create", ...(editingTemplateId ? { templateId: editingTemplateId } : {}),
+    mode: templateId ? "update" : "create", ...(templateId ? { templateId: templateId } : {}),
     title: fields.get("title"), description: fields.get("description"), application: fields.get("application"),
-    dataProfile: fields.get("dataProfile"), license: fields.get("license"), language: fields.get("language"),
+    dataProfile: fields.get("dataProfile"), license: fields.get("license"), ...(language ? { language } : {}),
     tags: String(fields.get("tags") ?? "").split(/[,，]/u).map((tag) => tag.trim()).filter(Boolean),
     assetKind: codePath ? "plot_template" : "visual_reference", codeStatus: codePath ? "scaffold" : "none", executionStatus: "not_run",
     visualAssets: [{ assetId: "reference", sourcePath: imagePath, visualRole: "source_reference" }],
-    codeAssets: codePath ? [{ assetId: "code", sourcePath: codePath, codeOrigin: "user_supplied", language: fields.get("language") }] : [],
+    codeAssets: codePath ? [{ assetId: "code", sourcePath: codePath, codeOrigin: "user_supplied", ...(language ? { language } : {}) }] : [],
     ...(codePath ? { canonicalCodeAssetId: "code", figureCodeLinks: [{ visualAssetId: "reference", codeAssetIds: ["code"], relationship: "user_supplied_pair", confirmedBy: "user", evidence: "用户在本地客户端提供图片与代码并明确确认关联。" }] } : {}),
-    confirmations: { createOrUpdate: true, figureUnitBoundary: true, multiImageGrouping: true, primaryPreview: true, assetKind: true, canonicalImplementation: true, codeRelationships: true, codeOrigin: true, executionClaim: true, duplicateDecision: editingTemplateId ? "update_exact" : "create_new" },
+    confirmations: { createOrUpdate: true, figureUnitBoundary: true, multiImageGrouping: true, primaryPreview: true, assetKind: true, canonicalImplementation: true, codeRelationships: true, codeOrigin: true, executionClaim: true, duplicateDecision: templateId ? "update_exact" : "create_new" },
   });
+  if (!stillCurrent()) return;
   const plan = record(details(planned).plan);
-  reviewPlan(editingTemplateId ? "更新参考图" : "创建参考图", planned, async () => {
-    await call("figure_library_apply_working_revision", { planDigest: plan.planDigest, operationId: crypto.randomUUID(), expectedAction: plan.action, expectedTemplateId: plan.templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, true);
-    editingTemplateId = undefined;
-    form("import-form").reset();
-    await showPage("library");
+  reviewPlan(templateId ? "更新参考图" : "创建参考图", planned, "figure_library_apply_working_revision", { expectedAction: plan.action, expectedTemplateId: plan.templateId, expectedSeriesDigest: plan.expectedSeriesDigest }, async () => {
+    if (stillCurrent()) {
+      resetImport();
+      await showPage("library");
+    }
     notify("资产已保存为草稿。审阅后可发布为可检索版本。");
   });
 }
 
 for (const control of document.querySelectorAll<HTMLButtonElement>("button[data-page]")) control.addEventListener("click", () => void run(() => showPage(control.dataset.page!)));
-form("search-form").addEventListener("submit", (event) => { event.preventDefault(); void run(search, form("search-form").querySelector("button")!); });
+form("search-form").addEventListener("submit", (event) => { event.preventDefault(); void run(search); });
+for (const field of [input("search-query"), input("search-data")]) field.addEventListener("input", refreshFilterControls);
+input("search-query").addEventListener("input", () => {
+  if (!input("search-query").value.trim() && (browsing.current?.query || el("cards").getAttribute("aria-busy") === "true")) void run(search);
+});
+button("clear-filters").onclick = () => { resetFilters(); void run(search); };
+button("reset-gallery").onclick = () => {
+  const query = input("search-query");
+  if (!button("clear-filters").hidden) { resetFilters(); void run(search); }
+  else { query.focus(); query.select(); }
+};
+button("browse-all").onclick = () => {
+  input("search-query").value = "";
+  resetFilters();
+  input("search-query").focus();
+  void run(search);
+};
+button("retry-gallery").onclick = () => void run(search);
+button("clear-selection").onclick = () => {
+  browsing.clearSelection();
+  if (browsing.current) {
+    display(browsing.current);
+    el("cards").querySelector<HTMLButtonElement>(".candidate-title")?.focus({ preventScroll: true });
+  }
+};
 el("discover-page").addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target.closest("button") : null;
   if (!(target instanceof HTMLButtonElement)) return;
   if (target.classList.contains("page-next")) {
     void run(async () => {
-      if (!result?.pagination.nextCursor) return;
-      displayResult(await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor }));
-      el("results-heading").scrollIntoView({ block: "start" });
-    }, target);
+      const result = browsing.current;
+      if (!result?.pagination.nextCursor || el("cards").getAttribute("aria-busy") === "true") return;
+      const request = galleryRequest;
+      const nextButtons = [...document.querySelectorAll<HTMLButtonElement>(".page-next")];
+      nextButtons.forEach(control => { control.disabled = true; });
+      try {
+        const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor });
+        if (request !== galleryRequest || !browsing.isShowing(result)) return;
+        displayResult(response);
+        el("results-heading").scrollIntoView({ block: "start" });
+      } finally {
+        nextButtons.forEach(control => { control.disabled = !browsing.current?.pagination.nextCursor; });
+      }
+    });
   }
   if (target.classList.contains("page-previous")) {
-    const previous = result && pages.get(result.pagination.pageIndex - 1);
+    if (el("cards").getAttribute("aria-busy") === "true") return;
+    const previous = browsing.previousPage;
     if (previous) {
       display(previous);
       el("results-heading").scrollIntoView({ block: "start" });
     }
   }
 });
-el<HTMLSelectElement>("search-provider").addEventListener("change", () => void run(async () => {
-  if (input("search-query").value.trim()) await search();
-  else await loadGallery();
-}));
-form("binding-form").addEventListener("submit", (event) => { event.preventDefault(); void run(bindDirectories); });
+el<HTMLSelectElement>("search-provider").addEventListener("change", () => void run(search));
+for (const kind of ["library", "workspace"] as const) {
+  const binding = form(kind + "-binding-form");
+  binding.onsubmit = event => { event.preventDefault(); if (!binding.querySelector<HTMLButtonElement>('button[type="submit"]')!.hidden) void run(() => bindDirectory(kind), binding.querySelector<HTMLButtonElement>('button[type="submit"]')!); };
+  input(kind + "-directory").oninput = () => bindingChanged(kind);
+}
 form("add-provider-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void run(async () => {
@@ -936,54 +1147,63 @@ form("add-provider-form").addEventListener("submit", (event) => {
   });
 });
 form("import-form").addEventListener("submit", (event) => { event.preventDefault(); void run(importAsset, form("import-form").querySelector<HTMLButtonElement>("button[type=submit]")!); });
-button("copy-selection").onclick = () => void run(async () => { await copyOrCacheReferences([...selected.values()]); }, button("copy-selection"));
-button("plan-apply").onclick = () => void run(async () => { await planAction?.(); }, button("plan-apply"));
+button("copy-selection").onclick = () => void run(async () => { await copyOrCacheReferences([...browsing.selection.values()]); }, button("copy-selection"));
+const planDialog = dialog("plan-dialog");
+planDialog.addEventListener("cancel", event => { if (planDialog.getAttribute("aria-busy") === "true") event.preventDefault(); });
+button("plan-apply").onclick = async () => {
+  const pending = planAction;
+  if (!pending) return;
+  planAction = undefined; // One explicit confirmation, one Apply. Never retry an uncertain write.
+  button("plan-apply").disabled = true;
+  const closeControls = planDialog.querySelectorAll<HTMLButtonElement>(".dialog-close, #plan-cancel");
+  planDialog.setAttribute("aria-busy", "true");
+  closeControls.forEach(control => { control.disabled = true; });
+  el("plan-feedback").textContent = "正在保存…";
+  try { await pending.write(); }
+  catch (error) {
+    el("plan-feedback").textContent = `${formatUserNetworkError(error)}。请关闭并刷新核对当前状态，再决定是否生成新计划。不会自动重试。`;
+    button("plan-cancel").textContent = "关闭";
+    return;
+  } finally {
+    planDialog.removeAttribute("aria-busy");
+    closeControls.forEach(control => { control.disabled = false; });
+  }
+  planDialog.close();
+  try { await pending.afterWrite(); await loadStatus(true); }
+  catch (error) { notify(`操作已保存，但页面未能更新：${formatUserNetworkError(error)}。请刷新查看，不要重复保存。`, true); }
+};
 button("plan-cancel").onclick = () => { planAction = undefined; dialog("plan-dialog").close(); };
-button("materialize-cancel").onclick = () => dialog("materialize-dialog").close();
-button("pick-materialize-directory").onclick = () => void run(async () => {
+button("materialize-cancel").onclick = () => { pendingMaterialize = undefined; dialog("materialize-dialog").close(); };
+for (const target of ["library-directory", "workspace-directory", "materialize-directory"]) button("pick-" + target).onclick = () => void run(async () => {
   const picked = await api<Record<string, unknown>>("pick-directory", {});
   if (picked.cancelled === true) return;
   if (picked.error) throw new Error(String(picked.error));
   const directory = String(picked.directory ?? "").trim();
   if (!directory) throw new Error("没有选到目录");
-  input("materialize-directory").value = directory;
-}, button("pick-materialize-directory"));
-form("materialize-form").addEventListener("submit", (event) => { event.preventDefault(); void run(async () => {
-  if (!pendingMaterialize) return;
-  const { candidate, receipt } = pendingMaterialize;
-  const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: input("allow-network").checked });
-  const plan = record(details(planned).plan);
-  pendingMaterialize = undefined;
-  dialog("materialize-dialog").close();
-  reviewPlan("保存精确模板到项目", planned, async () => {
-    await call("figure_library_apply_materialize", { planDigest: plan.planDigest, operationId: crypto.randomUUID(), expectedProviderId: candidate.providerId, expectedTarget: plan.target }, true);
-    notify(`模板已保存到 ${String(plan.target)}。未执行绘图代码。`);
-  });
-}); });
+  input(target).value = directory;
+  input(target).dispatchEvent(new Event("input", { bubbles: true }));
+}, button("pick-" + target));
+form("materialize-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const control = form("materialize-form").querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const request = pendingMaterialize;
+  if (!request || control.disabled) return;
+  void run(async () => {
+    const { candidate, receipt } = request;
+    const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: candidate.exactSelector.kind !== "local-published.v1" && input("allow-network").checked });
+    const plan = record(details(planned).plan);
+    if (pendingMaterialize !== request || !dialog("materialize-dialog").open) return;
+    pendingMaterialize = undefined;
+    dialog("materialize-dialog").close();
+    reviewPlan("保存精确模板到项目", planned, "figure_library_apply_materialize", { expectedProviderId: candidate.providerId, expectedTarget: plan.target }, async () => {
+      notify(`模板已保存到 ${String(plan.target)}。未执行绘图代码。`);
+    }, candidate.title);
+  }, control);
+});
 button("copy-mcp").onclick = () => void run(async () => {
   await navigator.clipboard.writeText(JSON.stringify(await api("connection"), null, 2));
   notify("已复制使用当前运行时的 MCP 配置。");
 }, button("copy-mcp"));
-async function saveProxy() {
-  const network = await api<Record<string, unknown>>("network-access", {
-    useSystemProxy: input("use-system-proxy").checked,
-    httpsProxy: input("https-proxy").value.trim(),
-    revision: networkRevision,
-  });
-  await loadStatus(true);
-  notify(network.useSystemProxy === true
-    ? `已启用系统代理${network.activeProxy ? `：${String(network.activeProxy)}` : "，但未检测到本机回环代理"}。`
-    : "已关闭系统代理，将直连 GitHub。");
-}
-button("save-proxy").onclick = () => void run(saveProxy, button("save-proxy"));
-button("test-proxy").onclick = () => void run(async () => {
-  const result = await api<Record<string, unknown>>("network-access/test", {});
-  el("network-access-test").textContent = `已配置：${result.configured === true ? "是" : "否"}；本地端口可达：${result.reachable === null ? "未测试" : result.reachable === true ? "是" : "否"}；GitHub 转发：${result.forwardingTested === true ? "通过" : "未通过"}。${result.forwardingTested === true ? "" : String(result.message ?? "")}`;
-}, button("test-proxy"));
-for (const control of [input("use-system-proxy"), input("https-proxy")]) {
-  control.addEventListener("input", () => { button("save-proxy").disabled = false; });
-  control.addEventListener("change", () => { button("save-proxy").disabled = false; });
-}
 button("notice-close").onclick = (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -1015,6 +1235,9 @@ button("clear-cache").onclick = () => void run(async () => {
   notify(`已清除 ${Number(cleared.removed ?? 0)} 张缓存图片。`);
 }, button("clear-cache"));
 button("shutdown").onclick = () => void run(async () => {
+  const { tasks } = await api<{ tasks: Array<{ state: string }> }>("gallery-cache/tasks");
+  if (tasks.some(task => task.state === "running") &&
+      !window.confirm("后台缓存尚未完成。现在退出会中断下载，仍要退出吗？")) return;
   stopped = true;
   try { await api("shutdown", {}); }
   catch (error) { stopped = false; throw error; }

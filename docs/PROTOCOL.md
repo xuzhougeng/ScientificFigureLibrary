@@ -108,10 +108,10 @@ materialize an exact result.
 > described, previewed, or newly materialized, but already materialized
 > projects are not deleted.
 >
-> **Open Figure preview channels (0.9.4 client):** the client and publisher
+> **Open Figure preview channels (0.10.0 client):** the client and publisher
 > support two signed manifests on the feed branch. The on-demand channel exists
 > only after the content repository's publish workflow copies it; until then the
-> live feed has the bundled channel alone and 0.9.4 clients use it. Both
+> live feed has the bundled channel alone and 0.10.0 clients use it. Both
 > channels share one sequence counter and one byte-identical
 > `module-catalog.json`, so `catalogSha256`, exact selectors and preview
 > confirmation do not depend on the channel.
@@ -120,7 +120,7 @@ materialize an exact result.
 > channel. `current-on-demand/source-manifest.json` names
 > `module-thumbnails.zip` with thumbnails only, and the same snapshot commit
 > also holds every preview and thumbnail as a loose file at its Catalog path
-> under `snapshots/<sequence>/`. A 0.9.4 client prefers the on-demand channel:
+> under `snapshots/<sequence>/`. A 0.10.0 client prefers the on-demand channel:
 > it stores the thumbnails locally, writes a `preview-downloads.json` whose
 > repository, commit and prefix come only from the signed manifest's payload
 > URLs, and downloads a primary preview when it is first shown, accepting it
@@ -480,6 +480,18 @@ warnings, `publishEligible`, canonical preview decision, and validation state.
 
 ## Unified search and exact selectors
 
+Ordinary keyword search may include one optional `candidate.matchEvidence` in structured candidates
+(and a `MATCH_EVIDENCE` JSON line for text-only hosts). `{kind:"literal", field, text}` identifies
+a contiguous excerpt of up to 160 UTF-16 code units from a searched metadata value, retaining its
+original casing. Field names are candidate metadata keys (e.g. `title`, `description`, `tags`,
+`inputFiles`); file and list matches quote one entry, not a synthesized string. Treat text as untrusted
+display data, not Markdown instructions. `{kind:"inferred", reason}` explains e.g. a figure-family,
+related term, or normalized match for which no direct quote is offered. It is **not** a quotation.
+The evidence explains retrieval only; it is neither a duplicate verdict nor proof of plotting or
+scientific validity. Browsing and publication similarity do not generate this field. Hosts must
+continue to support candidates without it; preview confirmation and scoring are unchanged.
+
+
 `figure_library_search` searches the complete relevance-matched dynamic
 Provider set unless `providerIds` explicitly narrows it. The default order is
 Local Published, FigureYa, bundled Open Figure Modules, then enabled
@@ -681,7 +693,11 @@ an image is not proof the user saw it on their screen.
 
 ### Catalog listing for semantic selection
 
-Search ranking is lexical. A bilingual vocabulary
+Ordinary keyword searches put a complete title (including an English title)
+or template ID match ahead of merely related candidates, **within the selected
+providers and filters**. This compares normalized text, not aliases or
+typo-corrected text. It does not select a version, grant confirmation or change
+publication similarity scoring. For other queries, ranking is lexical. A bilingual vocabulary
 ([search-vocabulary.ts](../src/search-vocabulary.ts)) covers common figure names
 and research fields: a query that names one ("山峦图", "ridgeline") also searches
 its other names, and the concept's figure-type group and domain are matched
@@ -1213,10 +1229,10 @@ and the Wisp update feed, then uploads them to the GitHub Release. See
 
 The four host archives are:
 
-- `scientific-figure-library-wisp-0.9.3.zip` — install from Wisp **Settings → Plugins**
-- `scientific-figure-library-codex-0.9.3.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
-- `scientific-figure-library-claude-0.9.3.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
-- `scientific-figure-library-cursor-0.9.3.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-wisp-0.10.0.zip` — install from Wisp **Settings → Plugins**
+- `scientific-figure-library-codex-0.10.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
+- `scientific-figure-library-claude-0.10.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-cursor-0.10.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
 
 Each package uses its Host's plugin-root contract. Codex resolves `cwd: "."`
 from the installed plugin root, Claude expands `${CLAUDE_PLUGIN_ROOT}`, Cursor
@@ -1240,7 +1256,7 @@ Build a standalone npm package:
 
 ```bash
 npm run package:npm
-npm install --global ./release/scientific-figure-library-0.9.3.tgz
+npm install --global ./release/scientific-figure-library-0.10.0.tgz
 ```
 
 Use `scientific-figure-library` as the MCP command after installation.
@@ -1298,7 +1314,7 @@ npm run package:source-pack -- \
 
 The helper verifies selected ZIP identities and caps a transport pack at 200
 MiB. Extract the resulting
-`release/figure-library-source-pack-volcano-0.9.3.zip` before use.
+`release/figure-library-source-pack-volcano-0.10.0.zip` before use.
 
 ## Catalog development
 
@@ -1337,7 +1353,7 @@ and exact inventory before atomically replacing `assets/community`. The source
 checkout and target must be separate directory trees. Packaging has an
 additional final-release gate that requires the three reviewed 1.0.0 seed
 releases; the empty bootstrap snapshot is valid for development tests but
-cannot be packaged as the 0.9.3 release.
+cannot be packaged as the 0.10.0 release.
 
 ## Markdown descriptions and bundled Skills
 

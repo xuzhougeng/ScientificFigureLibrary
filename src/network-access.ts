@@ -1,11 +1,10 @@
+import { sha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
 import { execFile as execFileCallback } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { userStatePaths } from "./user-state-paths.ts";
 import path from "node:path";
-import net from "node:net";
-import { randomUUID, createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { fetchWithOptionalProxy } from "./proxy-fetch.ts";
 
 const execFile = promisify(execFileCallback);
 export const NETWORK_ACCESS_SCHEMA = "figure-library.network-access.v1" as const;
@@ -32,16 +31,9 @@ let loaded: NetworkAccessSettings = { schema: NETWORK_ACCESS_SCHEMA, useSystemPr
 let detectedCache = "";
 let testOverride = false;
 const defaults: NetworkAccessSettings = { schema: NETWORK_ACCESS_SCHEMA, useSystemProxy: false, httpsProxy: "" };
-const revisionOf = (value: NetworkAccessSettings) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const revisionOf = (value: NetworkAccessSettings) => sha256(JSON.stringify(value));
 
-function configRoot() {
-  if (process.platform === "win32") {
-    return path.join(process.env.APPDATA?.trim() || path.join(os.homedir(), "AppData", "Roaming"), "ScientificFigureLibrary");
-  }
-  return path.join(process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config"), "scientific-figure-library");
-}
-
-export function networkAccessFile(root = configRoot()) {
+export function networkAccessFile(root = userStatePaths().config()) {
   return path.join(root, "network-access.json");
 }
 
@@ -130,13 +122,7 @@ export function currentNetworkAccess(): NetworkAccessSettings {
 }
 
 async function persist(settings: NetworkAccessSettings) {
-  const file = networkAccessFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const staging = `${file}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(staging, `${JSON.stringify(settings, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-    await fs.rename(staging, file);
-  } finally { await fs.rm(staging, { force: true }); }
+  await atomicWriteJson(networkAccessFile(), settings, 0o600);
   loaded = settings;
 }
 
@@ -193,33 +179,6 @@ export async function saveNetworkAccess(input: { useSystemProxy?: boolean; https
     await persist({ schema: NETWORK_ACCESS_SCHEMA, useSystemProxy: input.useSystemProxy === true, httpsProxy });
   });
   return inspectNetworkAccess();
-}
-
-/** One bounded, explicit probe to a fixed SFL endpoint; never takes a user URL. */
-export async function testNetworkAccess(): Promise<NetworkAccessStatus & { message: string }> {
-  const status = await inspectNetworkAccess();
-  if (status.useSystemProxy && !status.activeProxy) return { ...status, reachable: false, forwardingTested: false, message: "Enabled proxy has no usable local address" };
-  if (status.activeProxy) {
-    const proxy = new URL(status.activeProxy);
-    status.reachable = await new Promise<boolean>(resolve => {
-      const socket = net.connect({ host: "127.0.0.1", port: Number(proxy.port) || 80 });
-      socket.setTimeout(1500);
-      socket.once("connect", () => { socket.destroy(); resolve(true); });
-      socket.once("timeout", () => { socket.destroy(); resolve(false); });
-      socket.once("error", () => { socket.destroy(); resolve(false); });
-    });
-    if (!status.reachable) return { ...status, forwardingTested: false, message: "Configured local proxy is unreachable" };
-  }
-  try {
-    const response = await fetchWithOptionalProxy("https://api.github.com/repos/xuzhougeng/ScientificFigureLibrary/releases/latest", {
-      redirect: "error", signal: AbortSignal.timeout(8000), headers: { Accept: "application/vnd.github+json", "User-Agent": "ScientificFigureLibrary-network-test" },
-    }, { proxy: status.activeProxy ?? undefined });
-    status.forwardingTested = response.ok;
-    await response.body?.cancel();
-    return { ...status, message: response.ok ? "GitHub release endpoint responded" : `GitHub release endpoint returned HTTP ${response.status}` };
-  } catch (error) {
-    return { ...status, forwardingTested: false, message: error instanceof Error ? error.message : String(error) };
-  }
 }
 
 export function resetNetworkAccessForTests() {

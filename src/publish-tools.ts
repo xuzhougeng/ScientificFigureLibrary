@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { outcome, terminal } from "./tool-outcome.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -14,7 +16,6 @@ import { assertMcpImageBytes } from "./image-validation.ts";
 import { prepareTransportImage, singlePreviewBudget } from "./transport-image.ts";
 import { ensureLibraryRootMarker, readLibraryRootMarker, type LibraryOperationContext } from "./library-runtime.ts";
 
-const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const ID = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
 const TTL = 30 * 60 * 1_000;
@@ -62,13 +63,7 @@ interface Journal {
   initializedContext?: LibraryOperationContext;
 }
 
-function result(outcome: string, code: string, summary: string, nextAction: string, data: Record<string, unknown> = {}): CallToolResult {
-  const envelope = { schema: "figure-library.tool-outcome.v1", outcome, code, summary, nextAction,
-    terminal: true, retrySameCall: false };
-  return { content: [{ type: "text", text: [`OUTCOME: ${outcome}`, "TERMINAL: true", "RETRY_SAME_CALL: false",
-    `CODE: ${code}`, `NEXT_ACTION: ${nextAction}`, summary].join("\n") }], structuredContent: { envelope, ...data } };
-}
-function digest(plan: Prepared) { const { planDigest: _, ...body } = plan; return hash(canonicalJson(body)); }
+function digest(plan: Prepared) { const { planDigest: _, ...body } = plan; return canonicalJsonSha256(body); }
 function reviewCheck(review: ReviewSnapshotV1) {
   if (review.validationErrors.length) throw new Error(`validation errors: ${review.validationErrors.map(e => e.code).join(", ")}`);
   const gates = review.blockingGates.filter(g => g.status === "open");
@@ -145,7 +140,7 @@ export function definePublishOperations(options: {
           ...(proposal.primaryPreviewOverride ? { primaryPreviewOverride: { ...proposal.primaryPreviewOverride, confirmedBy: "user" } } : {}),
         });
         const missing = missingWorkingConfirmations(request).filter(m => !m.startsWith("confirmation:"));
-        if (missing.length) return result("needs_user_input", "publish_input_missing", `Missing proposal fields: ${missing.join(", ")}`, "ask_user", { missing });
+        if (missing.length) return terminal(outcome("needs_user_input", "publish_input_missing", `Missing proposal fields: ${missing.join(", ")}`, "ask_user"), { missing });
         const candidate = await directCandidate(request, true);
         workingPlan = series?.workingHead
           ? await library.planUpdateWorking({ templateId: proposal.templateId, candidate, assessment: proposal.assessment })
@@ -196,20 +191,20 @@ export function definePublishOperations(options: {
         ...(prepared.openModule ? { openModule: prepared.openModule } : {}),
         ...(input.gateDecisions.length ? { proposedGateDecisions: input.gateDecisions } : {}),
       };
-      const response = result("needs_user_confirmation", "publish_plan_ready", [content.title,
+      const response = terminal(outcome("needs_user_confirmation", "publish_plan_ready", [content.title,
         content.titleEn, `科学问题：${content.scientificQuestion ?? "待确认"}`, content.description, content.application,
         `发布范围：${input.target === "local" ? "Gallery → Local Published" : "Gallery → Local Published → Open Module PR（不合并）"}`,
         prepared.openModule ? [`公开目标：${prepared.openModule.target.repository}（创建 PR，不合并）`,
           `公开文件：${prepared.openModule.files.map(f => f.path).join("、")}`,
           `资产许可：${[...new Set(content.assets.filter(a => a.rights?.distribution === "public").map(a => a.rights!.license))].join("；")}`,
           `相似候选：${prepared.openModule.similarCandidates.map(c => `${c.title}（${c.sourceLabel}）`).join("；") || "无"}`].join("\n") : undefined,
-        `PLAN_DIGEST: ${prepared.planDigest}`, "确认后执行；Gallery 文件操作由宿主按同一内容计划完成。"].filter(Boolean).join("\n"), "apply_confirmed_plan", {
+        `PLAN_DIGEST: ${prepared.planDigest}`, "确认后执行；Gallery 文件操作由宿主按同一内容计划完成。"].filter(Boolean).join("\n"), "apply_confirmed_plan"), {
           plan, technical: { validationState: content.validationState, review, libraryWrites: false, galleryManagedByHost: true },
         });
       response.content.unshift({ type: "image", mimeType: transport.transportMime, data: Buffer.from(transport.transportBytes).toString("base64") });
       return response;
     } catch (error) {
-      return result("blocked", "publish_preflight_blocked", (error as Error).message, "inspect_review");
+      return terminal(outcome("blocked", "publish_preflight_blocked", (error as Error).message, "inspect_review"));
     }
   });
 
@@ -225,7 +220,7 @@ export function definePublishOperations(options: {
       const library = await options.currentLibrary();
       if (!library.writesEnabled) throw new Error("library_not_bound");
       const directory = path.join(library.operationsDirectory, "unified-publications");
-      const file = path.join(directory, `${hash(input.operationId)}.json`);
+      const file = path.join(directory, `${sha256(input.operationId)}.json`);
       journal = await json(file);
       const existing = journal;
       prune();
@@ -240,12 +235,12 @@ export function definePublishOperations(options: {
       if (journal?.stage === "complete") {
         if (prepared.openModule) {
           if (!journal.openPlan || !options.publicService) throw new Error("completed public publication has no receipt context");
-          const completed = await options.publicService.completedResult(journal.openPlan.planDigest, `publish-${hash(input.operationId).slice(0, 40)}-public`);
+          const completed = await options.publicService.completedResult(journal.openPlan.planDigest, `publish-${sha256(input.operationId).slice(0, 40)}-public`);
           if (!completed || canonicalJson(completed.receipt) !== canonicalJson(journal.result?.publicPullRequest ?? null)) throw new Error("public publication receipt mismatch");
         }
-        return result("replayed", "publish_replayed", "Existing publication returned; no duplicate writes.", "none", { result: journal.result });
+        return terminal(outcome("replayed", "publish_replayed", "Existing publication returned; no duplicate writes.", "none"), { result: journal.result });
       }
-      if (!journal && prepared.openModule?.similarReviewRequired && input.acceptSimilarCandidates !== true) return result("needs_user_input", "publish_similar_decision_required", "Confirm the similar candidates already included in this publication plan.", "ask_user");
+      if (!journal && prepared.openModule?.similarReviewRequired && input.acceptSimilarCandidates !== true) return terminal(outcome("needs_user_input", "publish_similar_decision_required", "Confirm the similar candidates already included in this publication plan.", "ask_user"));
       await fs.mkdir(directory, { recursive: true });
       lockPath = `${file}.lock`;
       lock = await fs.open(lockPath, "wx");
@@ -266,7 +261,7 @@ export function definePublishOperations(options: {
           initializedContext: { libraryId: initialized.value.libraryId, configRevision: library.configRevision } };
         await write(file, journal);
       }
-      const stepId = (stage: string) => `publish-${hash(input.operationId).slice(0, 40)}-${stage}`;
+      const stepId = (stage: string) => `publish-${sha256(input.operationId).slice(0, 40)}-${stage}`;
       if (journal.stage === "confirmed") {
         if (prepared.workingPlan) {
           if (prepared.workingPlan.action === "create_working") await library.applyCreateWorking(prepared.workingPlan, stepId("working"));
@@ -306,10 +301,10 @@ export function definePublishOperations(options: {
       }
       journal.stage = "complete";
       await write(file, journal);
-      return result("applied", "publish_completed", "Publication completed within the confirmed scope.", "none", { result: journal.result });
+      return terminal(outcome("applied", "publish_completed", "Publication completed within the confirmed scope.", "none"), { result: journal.result });
     } catch (error) {
       const message = (error as Error).message;
-      return result("blocked", "publish_apply_blocked", message, /stale|changed|expired|mismatch/u.test(message) ? "create_new_plan" : "inspect_review", {
+      return terminal(outcome("blocked", "publish_apply_blocked", message, /stale|changed|expired|mismatch/u.test(message) ? "create_new_plan" : "inspect_review"), {
         completedStage: journal?.stage ?? "none", ...(journal?.result ? { result: journal.result } : {}), operationId: input.operationId,
       });
     } finally {

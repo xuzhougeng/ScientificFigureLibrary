@@ -1,3 +1,4 @@
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 import path from "node:path";
 import { ed25519PublicKeyIdentity } from "./provider-source-fetch.ts";
 import { PERSONAL_MODULE_PROVIDER_ID } from "./providers.ts";
@@ -126,36 +127,17 @@ export function parseOfficialOpenFigurePayloadUrl(value: string): {
   };
 }
 
-export function officialOpenFigurePaths(options: {
-  platform?: NodeJS.Platform;
-  env?: NodeJS.Dict<string>;
-  homedir?: string;
+export function officialOpenFigurePaths(options: UserStatePathOptions & {
   configFile?: string;
   dataRoot?: string;
 } = {}) {
-  const platform = options.platform ?? process.platform;
-  const environment = options.env ?? process.env;
-  const home = options.homedir ?? (process.env.HOME || process.env.USERPROFILE || "");
-  const impl = platform === "win32" ? path.win32 : path.posix;
-  const configRoot = platform === "win32"
-    ? impl.join(environment.APPDATA?.trim() || impl.join(home, "AppData", "Roaming"), "ScientificFigureLibrary")
-    : impl.join(environment.XDG_CONFIG_HOME?.trim() || impl.join(home, ".config"), "scientific-figure-library");
-  const dataRoot = options.dataRoot ?? (platform === "win32"
-    ? impl.join(
-        environment.LOCALAPPDATA?.trim() || impl.join(home, "AppData", "Local"),
-        "ScientificFigureLibrary",
-        "provider-sources",
-        OFFICIAL_OPEN_FIGURE_DATA_DIR_NAME,
-      )
-    : impl.join(
-        environment.XDG_DATA_HOME?.trim() || impl.join(home, ".local", "share"),
-        "scientific-figure-library",
-        "provider-sources",
-        OFFICIAL_OPEN_FIGURE_DATA_DIR_NAME,
-      ));
+  const impl = (options.platform ?? process.platform) === "win32" ? path.win32 : path.posix;
+  // Preserve the official overlay's original home fallback, including in embedded processes.
+  const paths = userStatePaths({ ...options, homedir: options.homedir ?? (process.env.HOME || process.env.USERPROFILE || "") });
+  const dataRoot = options.dataRoot ?? paths.data("provider-sources", OFFICIAL_OPEN_FIGURE_DATA_DIR_NAME);
   return {
-    configRoot,
-    configFile: options.configFile ?? impl.join(configRoot, "open-figure-modules.json"),
+    configRoot: paths.config(),
+    configFile: options.configFile ?? paths.config("open-figure-modules.json"),
     dataRoot,
     lockDirectory: impl.join(dataRoot, ".write-lock"),
     snapshotsRoot: impl.join(dataRoot, "snapshots"),

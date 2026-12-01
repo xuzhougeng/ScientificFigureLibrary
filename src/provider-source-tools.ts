@@ -1,6 +1,5 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -26,73 +25,6 @@ import { processLogError } from "./process-log.ts";
 
 const HASH = /^[a-f0-9]{64}$/u;
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-
-type ToolOutcome =
-  | "ok"
-  | "needs_user_input"
-  | "needs_user_confirmation"
-  | "applied"
-  | "replayed"
-  | "blocked"
-  | "not_found"
-  | "conflict"
-  | "failed";
-
-type ToolNextAction = "none" | "ask_user" | "apply_confirmed_plan" | "create_new_plan";
-
-interface ToolOutcomeEnvelope {
-  schema: "figure-library.tool-outcome.v1";
-  outcome: ToolOutcome;
-  terminal: true;
-  retrySameCall: false;
-  code: string;
-  summary: string;
-  nextAction: ToolNextAction;
-  missingConfirmations?: string[];
-}
-
-function envelope(
-  outcome: ToolOutcome,
-  code: string,
-  summary: string,
-  nextAction: ToolNextAction,
-  missingConfirmations?: string[],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
-}
-
-function response(
-  outcome: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: [
-          `OUTCOME: ${outcome.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${outcome.code}`,
-          `NEXT_ACTION: ${outcome.nextAction}`,
-          outcome.summary,
-          ...lines,
-        ].join("\n"),
-      },
-    ],
-    structuredContent: { envelope: outcome, ...detail },
-  };
-}
 
 function failure(prefix: string, error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);
@@ -644,11 +576,3 @@ export function defineProviderSourceOperations(options: {
 }
 
 export type { ProviderSourceChangeAction };
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerProviderSourceTools(options: Omit<Parameters<typeof defineProviderSourceOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineProviderSourceOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
-}

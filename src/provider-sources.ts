@@ -1,6 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { replaceFileAtomically } from "./atomic-file.ts";
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { withCrossRuntimeWriteLock } from "./cross-runtime-lock.ts";
@@ -61,7 +63,7 @@ function validateCompletePersonalCatalog(
     templateId: entry.templateId,
     releaseVersion: entry.releaseVersion,
     contentDigest: entry.contentDigest,
-    entrySha256: sha256(canonicalJson(entry)),
+    entrySha256: canonicalJsonSha256(entry),
     identity: `${entry.templateId}@${entry.releaseVersion}`,
     preview: { ...entry.preview },
   }));
@@ -69,12 +71,6 @@ function validateCompletePersonalCatalog(
     throw new Error("complete public Catalog differs from its verified preview inventory observation");
   }
   return entries;
-}
-
-type Environment = Readonly<Record<string, string | undefined>>;
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function nowIso() {
@@ -139,19 +135,6 @@ async function assertRegularDirectory(directory: string, label: string) {
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${label} must be a regular directory`);
 }
 
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await assertRegularDirectory(path.dirname(file), "provider source config directory");
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 async function immutableWriteJson(file: string, value: unknown) {
   const serialized = `${JSON.stringify(value, null, 2)}\n`;
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -173,41 +156,15 @@ export interface ProviderSourcePaths {
   dataRoot: string;
 }
 
-export function providerSourcePaths(options: {
-  platform?: NodeJS.Platform;
-  env?: Environment;
-  homedir?: string;
+export function providerSourcePaths(options: UserStatePathOptions & {
   registryFile?: string;
   dataRoot?: string;
 } = {}): ProviderSourcePaths {
-  const platform = options.platform ?? process.platform;
-  const environment = options.env ?? process.env;
-  const home = options.homedir ?? os.homedir();
-  const implementation = platform === "win32" ? path.win32 : path.posix;
-  const configRoot = platform === "win32"
-    ? implementation.join(
-        environment.APPDATA?.trim() || implementation.join(home, "AppData", "Roaming"),
-        "ScientificFigureLibrary",
-      )
-    : implementation.join(
-        environment.XDG_CONFIG_HOME?.trim() || implementation.join(home, ".config"),
-        "scientific-figure-library",
-      );
-  const dataRoot = options.dataRoot ?? (platform === "win32"
-    ? implementation.join(
-        environment.LOCALAPPDATA?.trim() || implementation.join(home, "AppData", "Local"),
-        "ScientificFigureLibrary",
-        "provider-sources",
-      )
-    : implementation.join(
-        environment.XDG_DATA_HOME?.trim() || implementation.join(home, ".local", "share"),
-        "scientific-figure-library",
-        "provider-sources",
-      ));
+  const paths = userStatePaths(options);
   return {
-    registryFile: options.registryFile ?? implementation.join(configRoot, "provider-sources.json"),
-    configRoot,
-    dataRoot,
+    registryFile: options.registryFile ?? paths.config("provider-sources.json"),
+    configRoot: paths.config(),
+    dataRoot: options.dataRoot ?? paths.data("provider-sources"),
   };
 }
 
@@ -387,7 +344,7 @@ function emptyRegistry(): ProviderSourceRegistryV1 {
 }
 
 function registryDigest(value: ProviderSourceRegistryV1) {
-  return sha256(canonicalJson(value));
+  return canonicalJsonSha256(value);
 }
 
 function sortSources(sources: ProviderSourceRecordV1[]) {
@@ -587,7 +544,7 @@ function validateChangePlan(value: unknown): ProviderSourceChangePlanV1 {
   if (value.snapshot !== undefined) validateSnapshotRef(value.snapshot);
   validateTemplateDiff(value.templateDiff);
   const { planDigest, ...unsigned } = value;
-  if (sha256(canonicalJson(unsigned)) !== planDigest) {
+  if (canonicalJsonSha256(unsigned) !== planDigest) {
     throw new Error("provider source change plan digest is invalid");
   }
   return value as unknown as ProviderSourceChangePlanV1;
@@ -1272,7 +1229,7 @@ export class ProviderSourceManager {
     };
     const publicPlan = {
       ...withoutDigest,
-      planDigest: sha256(canonicalJson(withoutDigest)),
+      planDigest: canonicalJsonSha256(withoutDigest),
     };
     this.remember({
       publicPlan,
@@ -1554,7 +1511,10 @@ export class ProviderSourceManager {
             createdAt: nowIso(),
           };
           await immutableWriteJson(intentFile, intent);
-          await atomicWriteJson(this.paths.registryFile, proposedRegistry);
+          const registryDirectory = path.dirname(this.paths.registryFile);
+          await fs.mkdir(registryDirectory, { recursive: true });
+          await assertRegularDirectory(registryDirectory, "provider source config directory");
+          await replaceFileAtomically(this.paths.registryFile, `${JSON.stringify(proposedRegistry, null, 2)}\n`);
           const written = await this.readRegistry();
           if (registryDigest(written) !== plan.proposedRegistryDigest) {
             throw new Error("provider source registry verification failed after atomic switch");

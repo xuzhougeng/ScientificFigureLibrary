@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as sha256Hex } from "../digests.ts";
 
 export const THUMBNAIL_URL_PREFIX = "/api/thumb/";
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
@@ -23,7 +23,7 @@ export class LocalThumbnailStore {
   }
 
   register(bytes: Uint8Array, mimeType: LocalThumbnail["mimeType"]) {
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = sha256Hex(bytes);
     const existing = this.entries.get(sha256);
     if (existing) this.entries.delete(sha256);
     else this.bytes += bytes.byteLength;

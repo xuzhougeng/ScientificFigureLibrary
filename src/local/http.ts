@@ -8,7 +8,8 @@ import { integrationGuide, localConnection } from "./integrations.ts";
 import { createClientUpdateChecker } from "./updates.ts";
 import { VERSION } from "../version.ts";
 import { createLibraryService, type LibraryService } from "../library-service.ts";
-import { inspectNetworkAccess, loadNetworkAccess, saveNetworkAccess, testNetworkAccess } from "../network-access.ts";
+import { inspectNetworkAccess, loadNetworkAccess, saveNetworkAccess } from "../network-access.ts";
+import { testNetworkAccess } from "../network-probe.ts";
 import { pickLocalDirectory } from "./pick-directory.ts";
 
 const BODY_LIMIT = 1024 * 1024;

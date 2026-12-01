@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSearchIntent, CatalogIndex, normalizeSearchText, scoreSearchableTemplate } from "../src/catalog.ts";
+import { CatalogIndex } from "../src/catalog.ts";
+import { buildSearchIntent, normalizeSearchText, rankProviderCandidates, scoreSearchableTemplate } from "../src/search-ranking.ts";
 import { ModuleCatalogIndex } from "../src/module-catalog.ts";
 import { correctSearchTypos, SEARCH_CONCEPTS } from "../src/search-vocabulary.ts";
 import { DOMAIN_IDS } from "../src/domains.ts";
@@ -130,4 +131,61 @@ test("a declared group outranks a family word inside an identifier, and a serial
   assert.equal(dca.reasons.some((reason) => reason.includes("三维")), false, dca.reasons.join(" | "));
   const pca3d = (await figureYa.searchAll({ query: "PCA" })).find((hit) => hit.templateId === "FigureYa164PCA3D")!;
   assert.ok(pca3d.reasons.some((reason) => reason.includes("三维")), pca3d.reasons.join(" | "));
+});
+
+test("cross-provider ranking uses score, configured provider order and template ID before paging", () => {
+  const providers = [{ providerId: "z" }, { providerId: "a" }];
+  const hits = [
+    { providerId: "a", templateId: "w", retrievalScore: 9 },
+    { providerId: "z", templateId: "y", retrievalScore: 6 },
+    { providerId: "a", templateId: "u", retrievalScore: 6 },
+    { providerId: "z", templateId: "v", retrievalScore: 6 },
+  ];
+  const summarize = (ranked: typeof hits) => ranked.map(({ templateId, retrievalScore }) => [templateId, retrievalScore]);
+  assert.deepEqual(summarize(rankProviderCandidates(hits, providers)), [["w", 100], ["v", 67], ["y", 67], ["u", 67]]);
+  assert.deepEqual(summarize(rankProviderCandidates(hits, providers, { browse: true })), [["v", 1], ["y", 1], ["u", 1], ["w", 1]]);
+  assert.deepEqual(rankProviderCandidates([], providers), []);
+});
+
+test("literal lookup changes only the exact tier, never the similarity-only or prefix ranking", () => {
+  const providers = [{ providerId: "a" }, { providerId: "b" }];
+  const hits = [
+    { providerId: "b", templateId: "partial", title: "UX-示例点图 plus", retrievalScore: 50 },
+    { providerId: "b", templateId: "bilingual", title: "Another title", titleEn: "UX-示例点图", retrievalScore: 1 },
+    { providerId: "a", templateId: "local", title: "UX-示例点图", retrievalScore: 1 },
+  ];
+  const original = rankProviderCandidates(hits, providers); // publication similarity uses no literal lookup
+  assert.deepEqual(original.map(i => [i.templateId, i.retrievalScore]), [["partial", 100], ["local", 2], ["bilingual", 2]]);
+  assert.deepEqual(rankProviderCandidates(hits, providers, { exactQuery: "ux-示例" }), original);
+  const exact = rankProviderCandidates(hits, providers, { exactQuery: "ux-示例点图" });
+  assert.deepEqual(exact.map(i => i.templateId), ["local", "bilingual", "partial"]);
+  assert.deepEqual(exact.at(-1), original[0]);
+});
+
+test("ordinary search reports one source-backed quote or a labelled inference, without changing scores", async () => {
+  const template = { title: "Example", templateId: "opaque-test", application: "", dataProfile: "", inputFiles: [], codeFiles: [], packages: [] };
+  const run = (query: string, fields: Partial<import("../src/search-ranking.ts").SearchableTemplate>, ordinary = true) =>
+    scoreSearchableTemplate({ ...template, description: "", ...fields }, buildSearchIntent({ query, ...(ordinary && { exactQuery: normalizeSearchText(query) }) }));
+  const description = "前".repeat(350) + " 😀 MeAsUredMarker 后面的元数据。";
+  const hit = run("measuredmarker", { description });
+  assert.equal(hit.score, run("measuredmarker", { description }, false).score);
+  assert.equal(hit.matchEvidence?.kind, "literal");
+  if (hit.matchEvidence?.kind !== "literal") throw new Error("expected metadata evidence");
+  assert.equal(hit.matchEvidence.field, "description");
+  assert.ok(description.includes(hit.matchEvidence.text) && hit.matchEvidence.text.includes("MeAsUredMarker"));
+  assert.ok(hit.matchEvidence.text.length <= 160 && !/[\uD800-\uDFFF]/u.test(hit.matchEvidence.text));
+  const markdown = run("measuredmarker", { description: "[section](https://hidden.invalid) uses **MeAsUredMarker** data" }).matchEvidence;
+  assert.deepEqual(markdown, { kind: "literal", field: "description", text: "MeAsUredMarker" });
+  const pair = run("热图", { description: "Heatmap", tags: ["热图"], derivedTags: true, familyGroups: ["heatmap"] });
+  assert.equal(pair.matchEvidence?.kind, "inferred", "translated taxonomy labels are not source quotes");
+  assert.equal(run("heatmpa", { description: "Use a heatmap" }).matchEvidence?.kind, "inferred");
+  assert.equal(run("heatmap", { description: "heatmap" }, false).matchEvidence, undefined, "publication similarity is not ordinary search");
+  assert.deepEqual(run("opaque-test", { title: "also called opaque-test" }).matchEvidence, { kind: "literal", field: "templateId", text: "opaque-test" });
+  for (const catalog of [figureYa, modules]) {
+    const request = { query: "heatmap", exactQuery: "heatmap" };
+    const hits = await catalog.searchAll(request);
+    assert.ok(hits.length && hits.every(item => item.matchEvidence));
+    const browsed = await catalog.searchAll({ query: "", browse: true });
+    assert.ok(browsed.length && browsed.every(item => !item.matchEvidence));
+  }
 });

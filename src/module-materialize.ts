@@ -1,4 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256 } from "./digests.ts";
+import { crc32 } from "./crc32.ts";
+import { replaceSourcePackFile, withSourcePackWriteLock } from "./source-pack-cache.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
@@ -77,10 +80,6 @@ function assertPublicLicense(value: string, label: string) {
   ) {
     throw new Error(`${label} does not establish public redistribution rights`);
   }
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -284,17 +283,6 @@ function readUInt32(bytes: Uint8Array, offset: number) {
       (bytes[offset + 3]! << 24)) >>>
     0
   );
-}
-
-function crc32(value: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of value) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 function foldedPath(value: string) {
@@ -1214,60 +1202,13 @@ function sourcePackEntry(module: ModuleCatalogEntry): ModuleSourcePackManifest["
   };
 }
 
-async function atomicWriteFile(file: string, bytes: Uint8Array | string) {
-  const temporary = `${file}.tmp-${randomUUID()}`;
-  await fs.writeFile(temporary, bytes, { flag: "wx" });
-  try {
-    try {
-      await fs.rename(temporary, file);
-    } catch (error) {
-      // Windows rename does not replace an existing manifest file.
-      if (process.platform !== "win32" || !["EEXIST", "EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      await fs.rm(file, { force: true });
-      await fs.rename(temporary, file);
-    }
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-/**
- * Persist a fully verified network archive into the global Open Modules
- * Source Pack. This is intentionally best-effort for the current project:
- * callers report cachePersisted=false while keeping the verified bytes in
- * memory for the requested materialization.
- */
-async function acquireSourcePackLock(lockDirectory: string) {
-  await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
-  const started = Date.now();
-  while (true) {
-    try {
-      await fs.mkdir(lockDirectory);
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() - started > 30_000) {
-        throw new Error(`Open Modules Source Pack is busy: ${lockDirectory}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
-
 async function persistOpenModulesCache(
   root: string,
   index: ModuleCatalogIndex,
   module: ModuleCatalogEntry,
   bytes: Uint8Array,
 ) {
-  const lockDirectory = path.join(path.resolve(root, "..", ".."), "locks", "open-modules-source-pack");
-  await acquireSourcePackLock(lockDirectory);
-  try {
-    return await persistOpenModulesCacheUnlocked(root, index, module, bytes);
-  } finally {
-    await fs.rm(lockDirectory, { recursive: true, force: true }).catch(() => undefined);
-  }
+  return withSourcePackWriteLock(root, "open-modules", () => persistOpenModulesCacheUnlocked(root, index, module, bytes));
 }
 
 async function persistOpenModulesCacheUnlocked(
@@ -1315,7 +1256,7 @@ async function persistOpenModulesCacheUnlocked(
     verifyArchive(module, existing, entry);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    await atomicWriteFile(archivePath, bytes);
+    await replaceSourcePackFile(archivePath, bytes);
   }
 
   if (!existingEntry) {
@@ -1323,7 +1264,7 @@ async function persistOpenModulesCacheUnlocked(
       compareCanonicalStrings(left.moduleId, right.moduleId),
     );
     manifest = { ...manifest, entries };
-    await atomicWriteFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    await replaceSourcePackFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   }
 
   const cacheRoot = path.join(directory, "templates", module.moduleId);

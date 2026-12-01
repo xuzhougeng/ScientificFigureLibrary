@@ -1,3 +1,4 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs/promises";
@@ -9,7 +10,6 @@ import { PNG } from "pngjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ensureLibraryRootMarker } from "../src/library-runtime.ts";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { canonicalJson } from "../src/canonical-json.ts";
 import {
   PROVIDER_SOURCE_MANIFEST_SCHEMA,
@@ -17,7 +17,7 @@ import {
   ed25519PublicKeyIdentity,
   type RawHttpsResponse,
 } from "../src/provider-source-fetch.ts";
-import { registerProviderSourceTools } from "../src/provider-source-tools.ts";
+import { defineProviderSourceOperations } from "../src/provider-source-tools.ts";
 import { ProviderSourceManager, type ProviderSourcePaths } from "../src/provider-sources.ts";
 import { createServer } from "../src/server.ts";
 
@@ -72,12 +72,7 @@ async function harness() {
     timeoutMs: 500,
   });
   const manager = new ProviderSourceManager({ paths, fetcher });
-  const server = new McpServer({ name: "provider-source-tools-test", version: "0.6.0" });
-  registerProviderSourceTools({ server, manager });
-  const client = new Client({ name: "provider-source-tools-client", version: "0.6.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineProviderSourceOperations({ operations, manager }));
   return {
     root,
     routes,
@@ -237,6 +232,8 @@ test("provider source MCP tools expose offline list plus confirmed Add Apply and
       arguments: { action: "add" },
     });
     assert.equal(record(record(missingFields.structuredContent).envelope).outcome, "needs_user_input");
+    assert.ok(Array.isArray(record(record(missingFields.structuredContent).envelope).missingConfirmations));
+    assert.doesNotMatch(text(missingFields), /^MISSING_CONFIRMATIONS:/mu);
 
     const planned = await state.client.callTool({
       name: "figure_library_plan_provider_source_change",

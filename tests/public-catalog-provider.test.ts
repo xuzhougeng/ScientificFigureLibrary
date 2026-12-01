@@ -658,7 +658,8 @@ test("Catalog, preview manifest, selector, and exact snapshot identity fail clos
 test("offline preview is loaded from the verified snapshot and preserves public trust statuses", async () => {
   const fixture = buildFixture();
   const adapter = await adapterFor(fixture);
-  const [candidate] = await adapter.search(context(), { query: "volcano", language: "R" });
+  const [candidate] = await adapter.search(context(), { query: "volcano", exactQuery: "volcano", language: "R" });
+  assert.ok(candidate?.matchEvidence, "ordinary public-catalog search exposes its match basis");
   assert.ok(candidate);
   assert.equal(candidate.reviewStatus, "not_reviewed");
   assert.equal(candidate.executionStatus, "not_run");

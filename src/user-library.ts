@@ -1,9 +1,11 @@
+import { sha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, scoreSearchableTemplate } from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, scoreSearchableTemplate } from "./search-ranking.ts";
 import { LOCAL_LIBRARY_PROVIDER_ID } from "./providers.ts";
 import {
   assetFingerprints,
@@ -37,10 +39,6 @@ import type {
 export interface LoadedTemplate {
   template: UserTemplate;
   directory: string;
-}
-
-function sha256(bytes: Uint8Array | string) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function resolveStoredFile(directory: string, relative: string) {
@@ -198,14 +196,12 @@ function userCandidate(
   const contentDigest =
     template.registry?.contentHash && /^[a-f0-9]{64}$/u.test(template.registry.contentHash)
       ? template.registry.contentHash
-      : sha256(
-          JSON.stringify({
+      : sha256(JSON.stringify({
             templateId: template.templateId,
             preview: template.preview?.sha256,
             code: template.code.map((file) => file.sha256).sort(),
             references: (template.references ?? []).map((file) => file.sha256).sort(),
-          }),
-        );
+          }));
   const exactSelector = {
     schema: "figure-library.provider-selector.v1" as const,
     providerId: LOCAL_LIBRARY_PROVIDER_ID,
@@ -219,6 +215,7 @@ function userCandidate(
     sourceLabel: "User Library",
     title: template.title,
     retrievalScore: evidence.score,
+    ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
     matchedTerms: evidence.matchedTerms.slice(0, 12),
     reasons: evidence.reasons,
     warnings,
@@ -1600,11 +1597,7 @@ export class UserTemplateLibrary {
   }
 
   private async writeJournal(directory: string, value: unknown) {
-    await fs.mkdir(directory, { recursive: true });
-    const target = path.join(directory, "journal.json");
-    const temporary = path.join(directory, `.journal-${randomUUID()}.json`);
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, target);
+    await atomicWriteJson(path.join(directory, "journal.json"), value);
   }
 
   private async validateReconcile(input: ReconcileInput) {

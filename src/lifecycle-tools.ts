@@ -1,9 +1,12 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import { createHash } from "node:crypto";
+import {
+  VALIDATION_STATE_SCHEMA, PLOT_EXECUTION_STATUSES, PLOT_EXECUTION_SCOPES, UPSTREAM_WORKFLOW_STATUSES,
+  SCIENTIFIC_VALIDATION_STATUSES, SCIENTIFIC_DECISION_SOURCES, type ValidationStateV1,
+} from "./validation-state.ts";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { outcome as envelope, outcomeText, lifecycleTerminal as terminalResult, type ToolNextAction as NextAction } from "./tool-outcome.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { canonicalJson, canonicalJsonClone } from "./canonical-json.ts";
@@ -22,7 +25,6 @@ import {
   type RevisionAssetInput,
   type TemplateContentV1,
   templateSeriesDigest,
-  type ValidationStateInputV1,
   type VersionedTemplateCandidate,
   VersionedTemplateLibrary,
 } from "./versioned-library.ts";
@@ -34,89 +36,8 @@ const PLAN_CACHE_LIMIT = 64;
 const MAX_ASSET_BYTES = 128 * 1024 * 1024;
 const MAX_REVISION_BYTES = 512 * 1024 * 1024;
 
-type ToolOutcome =
-  | "ok"
-  | "needs_user_input"
-  | "needs_user_confirmation"
-  | "applied"
-  | "replayed"
-  | "blocked"
-  | "not_found"
-  | "conflict"
-  | "failed";
-
-type NextAction =
-  | "none"
-  | "ask_user"
-  | "review_plan"
-  | "apply_confirmed_plan"
-  | "create_new_plan"
-  | "inspect_review"
-  | "stop_other_writers"
-  | "rebind_library";
-
-interface ToolEnvelope {
-  schema: "figure-library.tool-outcome.v1";
-  outcome: ToolOutcome;
-  terminal: true;
-  retrySameCall: false;
-  code: string;
-  summary: string;
-  nextAction: NextAction;
-  missingConfirmations?: string[];
-}
-
 function jsonValue(value: unknown): JsonValue {
   return canonicalJsonClone(value) as JsonValue;
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function textEnvelope(envelope: ToolEnvelope, details: string[] = []) {
-  return [
-    `OUTCOME: ${envelope.outcome}`,
-    "TERMINAL: true",
-    "RETRY_SAME_CALL: false",
-    `CODE: ${envelope.code}`,
-    `SUMMARY: ${envelope.summary}`,
-    ...(envelope.missingConfirmations?.length
-      ? [`MISSING_CONFIRMATIONS: ${envelope.missingConfirmations.join(", ")}`]
-      : []),
-    `NEXT_ACTION: ${envelope.nextAction}`,
-    ...details,
-  ].join("\n");
-}
-
-function terminalResult(
-  envelope: ToolEnvelope,
-  structured: Record<string, unknown> = {},
-  details: string[] = [],
-): CallToolResult {
-  return {
-    content: [{ type: "text", text: textEnvelope(envelope, details) }],
-    structuredContent: { envelope, ...structured },
-  };
-}
-
-function envelope(
-  outcome: ToolOutcome,
-  code: string,
-  summary: string,
-  nextAction: NextAction,
-  missingConfirmations?: string[],
-): ToolEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
 }
 
 function blockedResult(code: string, prefix: string, error: unknown, nextAction: NextAction) {
@@ -237,20 +158,20 @@ const PrimaryPreviewOverrideSchema = z.object({
   reason: z.string().trim().min(1).max(4_000),
 });
 const ValidationStateSchema = z.object({
-  schema: z.literal("figure-library.validation-state.v1"),
+  schema: z.literal(VALIDATION_STATE_SCHEMA),
   plotExecution: z.object({
-    status: z.enum(["not_run", "passed", "failed"]),
-    scope: z.enum(["synthetic_data", "example_data", "real_data", "unknown"]),
+    status: z.enum(PLOT_EXECUTION_STATUSES),
+    scope: z.enum(PLOT_EXECUTION_SCOPES),
     evidenceAssetIds: z.array(z.string().regex(SAFE_ID)).max(100).optional(),
   }),
   upstreamWorkflow: z.object({
-    status: z.enum(["unknown", "not_run", "partial", "passed", "failed", "not_applicable"]),
+    status: z.enum(UPSTREAM_WORKFLOW_STATUSES),
     scope: z.string().trim().max(1_000).optional(),
     evidenceAssetIds: z.array(z.string().regex(SAFE_ID)).max(100).optional(),
   }),
   scientificValidation: z.object({
-    status: z.enum(["not_assessed", "limited", "validated", "rejected", "not_applicable"]),
-    decisionSource: z.enum(["user", "external_review"]).optional(),
+    status: z.enum(SCIENTIFIC_VALIDATION_STATUSES),
+    decisionSource: z.enum(SCIENTIFIC_DECISION_SOURCES).optional(),
     assessmentAssetId: z.string().regex(SAFE_ID).optional(),
   }),
 });
@@ -272,7 +193,7 @@ export const WorkingPlanInput = z.object({
   language: z.string().min(1).max(100).optional(),
   plotFamily: z.string().max(200).optional(),
   codeStatus: z.enum(["none", "scaffold", "reviewed"]).optional(),
-  executionStatus: z.enum(["not_run", "passed", "failed"]).optional(),
+  executionStatus: z.enum(PLOT_EXECUTION_STATUSES).optional(),
   intake: IntakeSchema.optional(),
   visualAssets: z.array(VisualAssetSchema).max(100).optional().default([]),
   codeAssets: z.array(CodeAssetSchema).max(100).optional().default([]),
@@ -371,7 +292,7 @@ class PublicPlanCache {
 
   remember(entry: Omit<CachedPlan, "publicDigest" | "expiresAt">) {
     this.prune();
-    const publicDigest = sha256(canonicalJson(entry.digestPayload));
+    const publicDigest = canonicalJsonSha256(entry.digestPayload);
     const existing = this.entries.get(publicDigest);
     if (existing && existing.expiresAt > Date.now()) return existing;
     const stored = { ...entry, publicDigest, expiresAt: Date.now() + PLAN_CACHE_TTL_MS };
@@ -715,7 +636,7 @@ export async function directCandidate(input: WorkingPlanRequest, proposed = fals
       }
       return logicalPath;
     });
-  const validationState: ValidationStateInputV1 | undefined = input.validationState
+  const validationState: ValidationStateV1 | undefined = input.validationState
     ? {
         schema: input.validationState.schema,
         plotExecution: {
@@ -797,7 +718,7 @@ export async function directCandidate(input: WorkingPlanRequest, proposed = fals
       assetIds: verified.map((asset) => asset.assetId).sort(),
     },
   );
-  const importId = input.intake?.importId ?? `import-${sha256(canonicalJson({ adapterId, sourceManifest, requiredAssetSha256 })).slice(0, 24)}`;
+  const importId = input.intake?.importId ?? `import-${canonicalJsonSha256({ adapterId, sourceManifest, requiredAssetSha256 }).slice(0, 24)}`;
   return {
     title: input.title!,
     titleEn: input.titleEn,
@@ -1039,7 +960,7 @@ export function defineLifecycleOperations(options: {
       content: [
         {
           type: "text",
-          text: textEnvelope(responseEnvelope, [
+          text: outcomeText(responseEnvelope, [
             `SELECTOR_SCOPE: ${loaded.selectorScope}`,
             `TEMPLATE_ID: ${selector.templateId}`,
             `REVISION_ID: ${selector.revisionId}`,
@@ -1049,7 +970,7 @@ export function defineLifecycleOperations(options: {
             `MIME_TYPE: ${loaded.mimeType}`,
             `BYTES: ${loaded.bytes.byteLength}`,
             `SHA256: ${digest}`,
-          ]),
+          ], "lifecycle"),
         },
         {
           type: "image",
@@ -1744,12 +1665,4 @@ export function defineLifecycleOperations(options: {
     planSchema: AdoptPlanInput,
     plan: (library, input: z.infer<typeof AdoptPlanInput>) => library.planAdoptLegacy(input),
   });
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerLifecycleTools(options: Omit<Parameters<typeof defineLifecycleOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineLifecycleOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

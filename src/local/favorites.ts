@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { atomicWriteJson } from "../atomic-file.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assertExactTemplateSelector, exactSelectorDigest } from "../providers.ts";
-import { providerSourcePaths } from "../provider-sources.ts";
+import { userStatePaths } from "../user-state-paths.ts";
 import type { ExactTemplateSelector, TemplateCandidate } from "../types.ts";
 
 const schema = "figure-library.favorite.v1";
@@ -35,7 +35,7 @@ function parse(value: unknown): Favorite {
  */
 export class FavoriteStore {
   readonly directory: string;
-  constructor(directory = path.join(providerSourcePaths().configRoot, "favorites")) {
+  constructor(directory = userStatePaths().config("favorites")) {
     this.directory = directory;
   }
   private file(id: string) { return path.join(this.directory, `${idSchema.parse(id)}.json`); }
@@ -68,12 +68,7 @@ export class FavoriteStore {
       providerId: candidate.providerId, templateId: candidate.templateId,
       title: candidate.title, sourceLabel: candidate.sourceLabel,
       application: candidate.application, exactSelector: candidate.exactSelector });
-    await fs.mkdir(this.directory, { recursive: true });
-    const temporary = path.join(this.directory, `.${id}.${randomUUID()}.tmp`);
-    try {
-      await fs.writeFile(temporary, `${JSON.stringify(entry, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-      await fs.rename(temporary, this.file(id));
-    } finally { await fs.rm(temporary, { force: true }); }
+    await atomicWriteJson(this.file(id), entry, 0o600);
   }
   async remove(id: string): Promise<void> { await fs.rm(this.file(id), { force: true }); }
 }

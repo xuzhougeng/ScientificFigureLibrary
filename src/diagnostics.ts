@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256 } from "./digests.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -132,10 +133,6 @@ const SECRET_TEXT =
   /(data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+|\b(?:preview[-_]?)?(?:receipt|challenge|token)[-_][A-Za-z0-9_-]+|\bBearer\s+[A-Za-z0-9._~-]+|(?:api[-_]?key|authorization|cookie)\s*[:=]\s*[^\s,;]+)/giu;
 const WINDOWS_ABSOLUTE_PATH = /\b[A-Za-z]:\\[^\r\n"']+/gu;
 const POSIX_ABSOLUTE_PATH = /(^|[\s"'(:=])\/(?!\/)[^\s"',;)}\]]+/gmu;
-
-function hash(bytes: Uint8Array | string) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 
 function boundedString(value: string | undefined, maximum: number) {
   if (value === undefined) return undefined;
@@ -445,7 +442,7 @@ export class DiagnosticsManager {
     const files = Object.entries(payloads).map(([name, bytes]) => ({
       name,
       byteLength: bytes.byteLength,
-      sha256: hash(bytes),
+      sha256: sha256(bytes),
     }));
     const manifest = {
       schemaVersion: DIAGNOSTICS_BUNDLE_SCHEMA_VERSION,
@@ -480,7 +477,7 @@ export class DiagnosticsManager {
       filePath,
       resourceUri,
       bytes,
-      sha256: hash(bytes),
+      sha256: sha256(bytes),
     };
     this.bundles.set(bundleId, bundle);
     while (this.bundles.size > 32) {

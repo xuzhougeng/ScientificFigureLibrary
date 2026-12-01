@@ -1,9 +1,7 @@
-import { OperationRegistry, resourceTemplate } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import { createHash } from "node:crypto";
+import { sha256 } from "./digests.ts";
+import { type OperationRegistry, resourceTemplate } from "./service/operations.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { outcome, terminal } from "./tool-outcome.ts";
 import { VERSION } from "./version.ts";
@@ -24,7 +22,7 @@ export async function loadGuidance(root = GUIDANCE_ROOT) {
     documents.set(document, {
       document, uri: GUIDANCE_URI + document,
       mimeType: document.endsWith(".md") ? "text/markdown" : "text/plain",
-      sha256: createHash("sha256").update(text).digest("hex"), text,
+      sha256: sha256(text), text,
     });
   };
   const walk = async (relative: string) => {
@@ -42,7 +40,7 @@ export async function loadGuidance(root = GUIDANCE_ROOT) {
 export async function defineGuidanceOperations(operations: OperationRegistry, capabilities: Record<string, unknown>) {
   const documents = await loadGuidance();
   const inventory = [...documents.values()].map(({ text: _text, ...entry }) => entry);
-  const guidanceRevision = createHash("sha256").update(JSON.stringify(inventory)).digest("hex");
+  const guidanceRevision = sha256(JSON.stringify(inventory));
   for (const entry of documents.values()) {
     operations.defineResource(`SFL guidance: ${entry.document}`, entry.uri, {
       title: entry.document,
@@ -63,10 +61,4 @@ export async function defineGuidanceOperations(operations: OperationRegistry, ca
       `GUIDANCE_METADATA: ${JSON.stringify({ ...metadata, text: undefined })}`, entry.text,
     ]);
   });
-}
-
-export async function registerGuidanceTools(server: McpServer, capabilities: Record<string, unknown>) {
-  const operations = new OperationRegistry();
-  await defineGuidanceOperations(operations, capabilities);
-  mountOperations(server, operations);
 }

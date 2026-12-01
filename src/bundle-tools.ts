@@ -1,12 +1,11 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
+import { sameNativeTarget } from "./native-target.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type {
   CurrentLibraryContext,
-  ToolOutcomeEnvelope,
 } from "./library-binding-tools.ts";
 import {
   PortableBundleManager,
@@ -19,47 +18,6 @@ const HASH = /^[a-f0-9]{64}$/u;
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PLAN_TTL_MS = 30 * 60 * 1_000;
 const PLAN_LIMIT = 64;
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function response(
-  value: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: [
-          `OUTCOME: ${value.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${value.code}`,
-          `NEXT_ACTION: ${value.nextAction}`,
-          value.summary,
-          ...lines,
-        ].join("\n"),
-      },
-    ],
-    structuredContent: { envelope: value, ...detail },
-  };
-}
 
 function failure(prefix: string, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
@@ -116,16 +74,6 @@ const ApplyInput = z.object({
 const ExportApplyInput = ApplyInput.extend({
   expectedTarget: z.string().min(1).max(4_000),
 });
-
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32"
-      ? resolved.toLocaleLowerCase("en-US")
-      : resolved;
-  };
-  return normalize(left) === normalize(right);
-}
 
 export function defineBundleOperations(options: {
   operations: OperationRegistry;
@@ -296,7 +244,7 @@ export function defineBundleOperations(options: {
         if (!plan) return missingPlan("bundle export");
         if (plan.planDigest !== planDigest) throw new Error("planDigest does not match supplied export plan");
         const plannedTarget = path.join(plan.destination, plan.targetName);
-        if (!sameNativePath(expectedTarget, plannedTarget)) {
+        if (!sameNativeTarget(expectedTarget, plannedTarget)) {
           throw new Error("expectedTarget does not match the cached bundle export plan");
         }
         const result = await manager.applyExport(
@@ -517,12 +465,4 @@ export function defineBundleOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerBundleTools(options: Omit<Parameters<typeof defineBundleOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineBundleOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

@@ -32,6 +32,7 @@ async function createFixture(options: { malformedLock?: boolean } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-version-script-"));
   const oldVersion = "7.8.9";
   await fs.mkdir(path.join(root, "scripts"), { recursive: true });
+  await fs.copyFile(path.join(repositoryRoot, "scripts/plugin-zip-targets.mjs"), path.join(root, "scripts/plugin-zip-targets.mjs"));
   await fs.copyFile(versionScript, path.join(root, "scripts", "version-set.mjs"));
   await write(root, "package.json", `${JSON.stringify({ name: "fixture", version: oldVersion }, null, 2)}\n`);
   await write(

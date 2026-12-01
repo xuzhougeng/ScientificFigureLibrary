@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { VERSION } from "../src/version.ts";
 // @ts-expect-error -- the packaging helper is an intentionally untyped .mjs module.
-const { assertPersonalSnapshotInventory, buildArchive, commonPluginFiles, PLUGIN_GALLERY_IMAGE, pluginPreviewDownloads } = await import("../scripts/plugin-package-lib.mjs");
+const { assertPersonalSnapshotInventory, buildArchive, commonPluginFiles, PLUGIN_GALLERY_IMAGE, pluginPreviewDownloads, resolveInstalledMcpServer } = await import("../scripts/plugin-package-lib.mjs");
 
 const root = path.resolve(import.meta.dirname, "..");
 const WEBSITE = "https://xuzhougeng.github.io/ScientificFigureLibrary/";
@@ -157,6 +158,42 @@ test("host plugin manifests share version, skill, and MCP identity", () => {
   const hostConfigs = JSON.stringify({ codexMcp, claudeMcp, cursorMcp, wisp, pi, dsh, piExtension, dshAdapter, dshPatchText });
   assert.doesNotMatch(hostConfigs, /[A-Za-z]:[\\/](?:Users|home|scientific-figure-dev)[\\/]/u);
   assert.equal(fs.existsSync(path.join(root, "mcp.json")), false);
+});
+
+test("ZIP verification checks the extracted host manifests, including Cursor's root mirror", async t => {
+  const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sfl manifest contract-"));
+  t.after(() => fs.rmSync(pluginRoot, { recursive: true, force: true }));
+  const foreign = path.join(pluginRoot, "foreign cwd");
+  const write = (file: string, value: unknown) => fs.writeFileSync(path.join(pluginRoot, file), JSON.stringify(value));
+  for (const host of ["codex", "claude", "wisp", "cursor"]) {
+    const prefix = `.${host}-plugin`;
+    const manifestPath = `${prefix}/plugin.json`;
+    const configPath = `${prefix}/mcp.json`;
+    fs.mkdirSync(path.join(pluginRoot, prefix));
+    const manifest = readJson(manifestPath);
+    write(manifestPath, manifest);
+    if (host !== "wisp") write(configPath, readJson(configPath));
+    if (host === "cursor") write("mcp.json", readJson(configPath));
+    const resolve = () => resolveInstalledMcpServer(host, pluginRoot, foreign, VERSION);
+    const launch = await resolve();
+    assert.equal(launch.cwd, host === "codex" ? pluginRoot : foreign);
+    const serverPath = path.resolve(launch.cwd, launch.args[0]);
+    assert.equal(serverPath, path.join(pluginRoot, "dist/index.js"));
+    write(manifestPath, { ...manifest, version: "different" });
+    await assert.rejects(resolve, /identity\/version/u);
+    write(manifestPath, manifest);
+    if (host === "cursor") {
+      write("mcp.json", {});
+      await assert.rejects(resolve, /root and nested/u);
+      write("mcp.json", readJson(configPath));
+    }
+    if (host === "wisp") write(manifestPath, { ...manifest, mcp_servers: [] });
+    else {
+      write(configPath, { mcpServers: {}, "figure-library": {} });
+      if (host === "cursor") write("mcp.json", { mcpServers: {}, "figure-library": {} });
+    }
+    await assert.rejects(resolve, /plugin entrypoint/u);
+  }
 });
 
 test("brand and Skill UI assets are self-contained, portable, and consistent", async () => {

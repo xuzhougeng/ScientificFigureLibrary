@@ -1,12 +1,12 @@
+import { sha256 } from "./digests.ts";
 import { PreviewDownloadStore, PREVIEW_DOWNLOAD_MANIFEST, type PreviewDownloadOptions } from "./preview-downloads.ts";
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { assertMcpImageBytes } from "./image-validation.ts";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import {
   assertProviderId,
   moduleArchiveExactSelector,
@@ -791,7 +791,7 @@ export class ModuleCatalogIndex {
     const bytes = Buffer.from(`${canonicalJson(catalog)}\n`, "utf8");
     return new ModuleCatalogIndex({
       catalog,
-      catalogSha256: createHash("sha256").update(bytes).digest("hex"),
+      catalogSha256: sha256(bytes),
       previewManifest,
       sourcePackManifest,
       assetsDir: DEFAULT_PERSONAL_MODULE_ASSETS_DIR,
@@ -883,7 +883,7 @@ export class ModuleCatalogIndex {
     assertSnapshotInventory(await snapshotInventory(root), previewManifest, downloads);
     const result = new ModuleCatalogIndex({
       catalog,
-      catalogSha256: createHash("sha256").update(catalogBytes).digest("hex"),
+      catalogSha256: sha256(catalogBytes),
       previewManifest,
       sourcePackManifest,
       assetsDir: root,
@@ -937,7 +937,8 @@ export class ModuleCatalogIndex {
         evidence: scoreSearchableTemplate(
           {
             templateId: module.moduleId,
-            title: `${module.title} ${module.titleEn}`,
+            title: module.title,
+            titleEn: module.titleEn,
             description: module.description,
             ...(module.scientificQuestion ? { scientificQuestion: module.scientificQuestion } : {}),
             application: module.application,
@@ -988,6 +989,7 @@ export class ModuleCatalogIndex {
           title: module.title,
           titleEn: module.titleEn,
           retrievalScore: request.browse ? 1 : evidence.score,
+          ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings,
@@ -1060,7 +1062,7 @@ export class ModuleCatalogIndex {
     const bytes = this.downloads
       ? await this.readLocalPreview(identity.path) ?? await this.downloads.read(identity.path, allowDownload)
       : await readRegularContainedFile(this.assetsDir, identity.path);
-    const actual = createHash("sha256").update(bytes).digest("hex");
+    const actual = sha256(bytes);
     if (bytes.byteLength !== identity.bytes || actual !== identity.sha256) {
       throw new Error(`${module.moduleId} ${role} preview differs from its pinned identity`);
     }

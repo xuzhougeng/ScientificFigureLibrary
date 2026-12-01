@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "./digests.ts";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { assertMcpImageBytes } from "./image-validation.ts";
@@ -39,10 +39,6 @@ import type { ModuleCatalog, ModuleCatalogEntry } from "./types.ts";
 const MODULE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_SIGNATURE_BYTES = 16 * 1024;
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 function decodeUtf8(bytes: Uint8Array, label: string) {
   try {

@@ -1,125 +1,10 @@
+import type { SearchMatchField } from "../src/types.ts";
 import { formatCatalogProse } from "../src/catalog-prose.ts";
 import { markdownPlainText, resolveFigureDescription } from "../src/figure-description.ts";
 import { renderMarkdown } from "./markdown.ts";
-import type {
-  CanonicalPreviewDecisionSummary,
-  ValidationStateSummaryV1,
-} from "../src/types.ts";
+import { legacyValidationState, VALIDATION_STATE_SCHEMA, type ValidationStateV1 } from "../src/validation-state.ts";
+import type { Candidate, SearchResult } from "./search-result.ts";
 import { createIcon, setButtonContent, type SflIconName } from "./icons.ts";
-
-export interface CandidatePreviewMeta {
-  previewDataUrl?: string;
-  /** Local web client only: same-origin content-addressed thumbnail URL. */
-  previewUrl?: string;
-  previewMimeType?: "image/png" | "image/jpeg" | "image/webp";
-  previewByteLength?: number;
-  previewSha256?: string;
-}
-
-export interface Candidate {
-  matchKind?: "identity" | "similar";
-  candidateId: string;
-  templateId: string;
-  providerId: string;
-  exactSelector: {
-    schema: "figure-library.provider-selector.v1";
-    providerId: string;
-    kind: string;
-    identity: Record<string, unknown>;
-  };
-  sourceLabel: string;
-  title: string;
-  titleEn?: string;
-  retrievalScore: number;
-  reasons: string[];
-  warnings: string[];
-  excerpt: string;
-  description: string;
-  scientificQuestion?: string;
-  visualProfile?: string;
-  applicationOrigin?: "explicit" | "legacy_description" | "missing";
-  application?: string;
-  dataProfile?: string;
-  inputFiles: string[];
-  codeFiles?: string[];
-  packages: string[];
-  materializable: boolean;
-  previewAvailable: boolean;
-  searchPreviewAvailable?: boolean;
-  previewStatus?: "ready" | "missing" | "unreadable" | "unsupported" | "too_large";
-  searchPreviewStatus?: "ready" | "missing" | "unreadable" | "unsupported" | "too_large";
-  previewDataUrl?: string;
-  previewUrl?: string;
-  previewMimeType?: "image/png" | "image/jpeg" | "image/webp";
-  previewByteLength?: number;
-  previewSha256?: string;
-  materializationModes?: Array<"template" | "full">;
-  materializationSelectors?: Partial<Record<"template" | "full", Candidate["exactSelector"]>>;
-  assetKind: "plot_template" | "visual_reference";
-  language: string;
-  plotFamily: string;
-  /** Explicit figure-type groups, primary first; absent means "derive from plotFamily". */
-  familyGroups?: string[];
-  /** Research domains declared for this entry. */
-  domains?: string[];
-  /** `analysis`: the entry prepares or analyses data without drawing a figure. */
-  templateKind?: "analysis";
-  reviewStatus: "not_reviewed" | "draft" | "approved" | "archived";
-  codeStatus: "none" | "scaffold" | "provided" | "reviewed";
-  executionStatus: "not_run" | "passed" | "failed" | "unknown";
-  validationState?: ValidationStateSummaryV1;
-  canonicalPreviewDecision?: CanonicalPreviewDecisionSummary;
-  upstreamStatus?: "published" | "available" | "unavailable" | "unknown";
-  publisherReviewStatus?: "approved" | "not_reviewed";
-  publisherExecutionStatus?: "not_run" | "passed" | "failed";
-  publisherExecutionScope?: "synthetic_data" | "example_data" | "real_data" | "unknown";
-  publisherEvidence?: string[];
-  codeExecutedBySflClient?: false;
-  management: {
-    templateId: string;
-    adapter?: "direct" | "gallery" | "figure-transfer-package";
-    registrySourceId?: string;
-    galleryId?: string;
-    identityMode?: "stable-source" | "content-addressed";
-    canArchive: boolean;
-    canUpdate: boolean;
-    updateVia?: "plan-apply" | "diff-upsert" | "gallery-sync";
-  };
-}
-
-export interface SearchResult {
-  query: string;
-  libraryVersion: string;
-  materializationProtocolVersion: number;
-  intentFamilies: string[];
-  reviewRequired: boolean;
-  resultSetId: string;
-  correlationId?: string;
-  diagnosticsDegraded?: boolean;
-  pagination: {
-    total: number;
-    pageIndex: number;
-    pageSize: number;
-    hasMore: boolean;
-    nextCursor: string | null;
-  };
-  candidates: Candidate[];
-  /** Local clients only: group and domain counts over the matches before those two filters. */
-  facets?: { familyGroup: FacetCount[]; domain: FacetCount[] };
-  /** Local clients only: the group and domain filters applied to this result. */
-  filters?: { familyGroup: string | null; domain: string | null };
-}
-
-export interface FacetCount {
-  value: string;
-  count: number;
-}
-
-function parseFacetCounts(value: unknown): FacetCount[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is FacetCount =>
-    Boolean(item) && typeof item === "object" && typeof (item as FacetCount).value === "string" && typeof (item as FacetCount).count === "number");
-}
 
 export interface CandidateElements {
   card: HTMLElement;
@@ -217,6 +102,11 @@ function firstProseParagraph(value: string) {
   return markdownPlainText(formatCatalogProse(value).split(/\n\s*\n/u)[0] ?? "");
 }
 
+function candidateLabels(candidate: Candidate) {
+  const kind = candidate.assetKind === "plot_template" ? "绘图模板" : candidate.assetKind === "visual_reference" ? "图片参考" : "";
+  return [kind, candidate.language, candidate.plotFamily].filter(value => value && value !== "none" && value !== "unknown");
+}
+
 function cardContext(candidate: Candidate) {
   const scientificQuestion = markdownPlainText(candidate.scientificQuestion ?? "");
   if (scientificQuestion) return { label: "科学问题", text: scientificQuestion };
@@ -231,28 +121,17 @@ function cardContext(candidate: Candidate) {
 
 function effectiveCandidateValidationState(
   candidate: Candidate,
-): ValidationStateSummaryV1 {
+): ValidationStateV1 {
   const value = candidate.validationState;
   if (
-    value?.schema === "figure-library.validation-state.v1" &&
+    value?.schema === VALIDATION_STATE_SCHEMA &&
     value.plotExecution &&
     value.upstreamWorkflow &&
     value.scientificValidation
   ) {
     return value;
   }
-  return {
-    schema: "figure-library.validation-state.v1",
-    plotExecution: {
-      status:
-        candidate.executionStatus === "passed" || candidate.executionStatus === "failed"
-          ? candidate.executionStatus
-          : "not_run",
-      scope: "unknown",
-    },
-    upstreamWorkflow: { status: "unknown" },
-    scientificValidation: { status: "not_assessed" },
-  };
+  return legacyValidationState(candidate.executionStatus);
 }
 
 function validationSummaryLines(candidate: Candidate) {
@@ -333,85 +212,12 @@ function appendPreviewImage(
   );
 }
 
-function parsePreviewMeta(meta: unknown) {
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return {};
-  const candidatePreviews = (meta as Record<string, unknown>).candidatePreviews;
-  if (!candidatePreviews || typeof candidatePreviews !== "object" || Array.isArray(candidatePreviews)) {
-    return {};
-  }
-  return candidatePreviews as Record<string, CandidatePreviewMeta>;
-}
-
-export function parseSearchResult(value: unknown, meta?: unknown): SearchResult | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return;
-  const raw = value as Partial<SearchResult>;
-  if (
-    typeof raw.query !== "string" ||
-    typeof raw.resultSetId !== "string" ||
-    !Array.isArray(raw.candidates) ||
-    !raw.pagination ||
-    typeof raw.pagination !== "object" ||
-    typeof raw.pagination.total !== "number" ||
-    typeof raw.pagination.pageIndex !== "number"
-  ) {
-    return;
-  }
-  const previewMeta = parsePreviewMeta(meta);
-  const candidates = raw.candidates
-    .filter((candidate): candidate is Candidate => {
-      if (!candidate || typeof candidate !== "object") return false;
-      const value = candidate as Partial<Candidate>;
-      return (
-        typeof value.candidateId === "string" &&
-        typeof value.templateId === "string" &&
-        typeof value.providerId === "string"
-      );
-    })
-    .map((candidate) => ({ ...candidate, ...(previewMeta[candidate.candidateId] ?? {}) }));
-  return {
-    query: raw.query,
-    libraryVersion: typeof raw.libraryVersion === "string" ? raw.libraryVersion : "unknown",
-    materializationProtocolVersion:
-      typeof raw.materializationProtocolVersion === "number"
-        ? raw.materializationProtocolVersion
-        : 0,
-    intentFamilies: Array.isArray(raw.intentFamilies)
-      ? raw.intentFamilies.filter((item): item is string => typeof item === "string")
-      : [],
-    reviewRequired: raw.reviewRequired === true,
-    resultSetId: raw.resultSetId,
-    ...(typeof raw.correlationId === "string" ? { correlationId: raw.correlationId } : {}),
-    diagnosticsDegraded: raw.diagnosticsDegraded === true,
-    pagination: {
-      total: raw.pagination.total,
-      pageIndex: raw.pagination.pageIndex,
-      pageSize:
-        typeof raw.pagination.pageSize === "number" ? raw.pagination.pageSize : candidates.length,
-      hasMore: raw.pagination.hasMore === true,
-      nextCursor:
-        typeof raw.pagination.nextCursor === "string" ? raw.pagination.nextCursor : null,
-    },
-    candidates,
-    ...(raw.facets && typeof raw.facets === "object"
-      ? { facets: { familyGroup: parseFacetCounts(raw.facets.familyGroup), domain: parseFacetCounts(raw.facets.domain) } }
-      : {}),
-    ...(raw.filters && typeof raw.filters === "object"
-      ? {
-          filters: {
-            familyGroup: typeof raw.filters.familyGroup === "string" ? raw.filters.familyGroup : null,
-            domain: typeof raw.filters.domain === "string" ? raw.filters.domain : null,
-          },
-        }
-      : {}),
-  };
-}
-
 export function renderCandidateCards(options: {
   document: Document;
   cards: HTMLElement;
   empty: HTMLElement;
   result: SearchResult;
-  selectedIds?: Set<string>;
+  selectedIds?: Pick<ReadonlySet<string>, "has">;
   selectionPurpose?: string;
   showDetailAction?: boolean;
   showSelectionControl?: boolean;
@@ -472,13 +278,13 @@ export function renderCandidateCards(options: {
         candidate.sourceLabel,
       ),
     );
-    const score = element(document, "span", "score", `匹配度 ${candidate.retrievalScore}`);
-    score.title = "仅表示检索相关性，不代表科学质量";
-    score.setAttribute(
-      "aria-label",
-      `匹配度 ${candidate.retrievalScore}；仅表示检索相关性，不代表科学质量`,
-    );
-    top.append(heading, score);
+    top.append(heading);
+    if (result.query.trim()) {
+      const score = element(document, "span", "score", `匹配度 ${candidate.retrievalScore}`);
+      score.title = "仅表示检索相关性，不代表科学质量";
+      score.setAttribute("aria-label", `匹配度 ${candidate.retrievalScore}；仅表示检索相关性，不代表科学质量`);
+      top.append(score);
+    }
     if (candidate.matchKind) {
       top.append(element(document, "span", "chip", candidate.matchKind === "identity" ? "身份字段匹配（待确认）" : "相似候选（待确认）"));
     }
@@ -493,7 +299,7 @@ export function renderCandidateCards(options: {
       contextNode,
     );
 
-    const tags = [candidate.assetKind, candidate.language, candidate.plotFamily].filter(Boolean);
+    const tags = candidateLabels(candidate);
     if (tags.length) content.append(chips(document, tags, 6));
 
     const status = cardStatus(candidate);
@@ -612,6 +418,11 @@ export function bindModalScrollLock(document: Document, dialog: HTMLDialogElemen
   }, { once: true });
 }
 
+const matchFields: Record<SearchMatchField, string> = {
+  templateId: "标识", title: "标题", titleEn: "英文标题", tags: "标签", description: "说明", scientificQuestion: "科学问题",
+  application: "应用场景", dataProfile: "数据需求", inputFiles: "输入文件", codeFiles: "代码文件", packages: "依赖包", visualProfile: "视觉特征",
+};
+
 export function openCandidateDetail(options: {
   document: Document;
   candidate: Candidate;
@@ -672,7 +483,16 @@ export function openCandidateDetail(options: {
     question.append(renderMarkdown(document, candidate.scientificQuestion, options.onOpenLink));
     descriptionSection.prepend(question);
   }
-  metadata.append(chips(document, [candidate.assetKind, candidate.language, candidate.plotFamily].filter(Boolean), 3));
+  metadata.append(chips(document, candidateLabels(candidate), 3));
+  const evidence = candidate.matchEvidence;
+  const explanation = evidence?.kind === "literal" && typeof evidence.field === "string" && Object.hasOwn(matchFields, evidence.field) && typeof evidence.text === "string" && evidence.text
+    ? `${matchFields[evidence.field]}原文：${evidence.text}`
+    : evidence?.kind === "inferred" && typeof evidence.reason === "string" && evidence.reason ? `推断：${evidence.reason}` : undefined;
+  if (explanation) {
+    const section = element(document, "section", "detail-section match-evidence");
+    section.append(element(document, "h3", "detail-section-title", "匹配依据"), element(document, "p", "", explanation));
+    metadata.append(section);
+  }
   const scenario = element(document, "section", "detail-section");
   scenario.append(element(document, "h3", "detail-section-title", "应用场景"));
   scenario.append(renderMarkdown(document, formatCatalogProse(projection.application || "未单独记录。"), options.onOpenLink));

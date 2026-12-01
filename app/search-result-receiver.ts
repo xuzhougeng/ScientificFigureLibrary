@@ -1,4 +1,4 @@
-import { parseSearchResult, type Candidate, type SearchResult } from "./view.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "./search-result.ts";
 
 function record(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -84,16 +84,16 @@ function signature(result: SearchResult) {
 
 export function createSearchResultReceiver(options: {
   current: () => SearchResult | undefined;
-  render: (result: SearchResult) => void;
+  render: (result: SearchResult, change: "page" | "thumbnails") => void;
 }) {
   let lastToolResult: SearchResult | undefined;
   let lastSignature: string | undefined;
-  const deliver = (result: SearchResult) => {
+  const deliver = (result: SearchResult, change: "page" | "thumbnails" = "page") => {
     const nextSignature = signature(result);
     if (nextSignature !== lastSignature) {
       lastSignature = nextSignature;
       lastToolResult = result;
-      options.render(result);
+      options.render(result, change);
     }
     return result;
   };
@@ -116,7 +116,7 @@ export function createSearchResultReceiver(options: {
       // globals may fill missing images, but cannot rewind a page/new search or
       // rerender an unchanged view and close its detail/selection UI.
       const enriched = fillPreviews(current, parsed);
-      return enriched !== current ? deliver(enriched) : undefined;
+      return enriched !== current ? deliver(enriched, "thumbnails") : undefined;
     },
   };
 }

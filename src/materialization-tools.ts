@@ -1,9 +1,10 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { outcome as envelope, structuredConfirmationTerminal as reply } from "./tool-outcome.ts";
+import { sameNativeTarget, targetPathDigest } from "./native-target.ts";
+import type { OperationRegistry } from "./service/operations.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { CatalogIndex } from "./catalog.ts";
@@ -25,21 +26,19 @@ import {
   createDefaultProviderRegistry,
   createProviderContext,
   defaultProviderSourcePackDirectory,
+  libraryBindingDigest,
   type ProviderRegistry,
 } from "./provider-registry.ts";
 import {
   PUBLIC_TEMPLATE_LOCK_SCHEMA,
   assertPublicTemplateSelector,
 } from "./public-catalog-provider.ts";
-import type { CurrentLibraryContext, ToolOutcomeEnvelope } from "./library-binding-tools.ts";
+import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {
   PreviewConfirmationStore,
   PreviewProtocolError,
 } from "./preview-confirmation.ts";
-import {
-  libraryBindingDigest,
-  loadProviderPreview,
-} from "./preview-service.ts";
+import { loadProviderPreview } from "./preview-service.ts";
 import {
   assertLibraryOperationContext,
   readLibraryRootMarker,
@@ -140,53 +139,8 @@ interface PublicMaterializationIntentV1 {
   createdAt: string;
 }
 
-function digest(value: unknown) {
-  return createHash("sha256").update(canonicalJson(value)).digest("hex");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function reply(
-  value: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: [
-          `OUTCOME: ${value.outcome}`,
-          "TERMINAL: true",
-          "RETRY_SAME_CALL: false",
-          `CODE: ${value.code}`,
-          `NEXT_ACTION: ${value.nextAction}`,
-          value.summary,
-          ...lines,
-        ].join("\n"),
-      },
-    ],
-    structuredContent: { envelope: value, ...detail },
-  };
 }
 
 function failure(error: unknown): CallToolResult {
@@ -269,14 +223,6 @@ async function targetMissing(target: string) {
   }
 }
 
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value).normalize("NFC");
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
-}
-
 function validateInventory(
   value: unknown,
   label: string,
@@ -347,7 +293,7 @@ async function inspectMaterializedTarget(target: string) {
         output.push({
           file: relativePath,
           bytes: bytes.byteLength,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
+          sha256: sha256(bytes),
         });
       } else {
         throw new Error(`materialized output contains a non-file: ${relativePath}`);
@@ -356,16 +302,6 @@ async function inspectMaterializedTarget(target: string) {
   };
   await walk(target, "");
   return output.sort((left, right) => compareCanonicalStrings(left.file, right.file));
-}
-
-function targetPathDigest(target: string) {
-  let normalized = path.resolve(target).normalize("NFC");
-  if (process.platform === "win32") normalized = normalized.toLocaleLowerCase("en-US");
-  return digest({
-    schema: "figure-library.native-target-path.v1",
-    platform: process.platform,
-    path: normalized,
-  });
 }
 
 function receiptFile(context: CurrentLibraryContext, providerId: string, operationId: string) {
@@ -398,7 +334,7 @@ async function requireLibraryAuthority(context: CurrentLibraryContext) {
       "library_not_bound: authoritative materialization receipts require a writable global Library",
     );
   }
-  if (!sameNativePath(context.snapshot.root, context.versionedLibrary.root)) {
+  if (!sameNativeTarget(context.snapshot.root, context.versionedLibrary.root)) {
     throw new Error("library runtime and VersionedTemplateLibrary roots disagree");
   }
   const marker = await readLibraryRootMarker(context.snapshot.root);
@@ -450,7 +386,7 @@ function validateIntentValue(
   assertExactTemplateSelector(value.exactSelector);
   if (
     value.exactSelector.providerId !== value.providerId ||
-    value.exactSelectorDigest !== digest(value.exactSelector)
+    value.exactSelectorDigest !== canonicalJsonSha256(value.exactSelector)
   ) {
     throw new Error("authoritative materialization intent selector binding is invalid");
   }
@@ -567,9 +503,9 @@ function validateReceiptValue(
     value.plannedSelector.providerId !== value.providerId ||
     value.exactSelector.providerId !== value.providerId ||
     typeof value.plannedSelectorDigest !== "string" ||
-    value.plannedSelectorDigest !== digest(value.plannedSelector) ||
+    value.plannedSelectorDigest !== canonicalJsonSha256(value.plannedSelector) ||
     typeof value.exactSelectorDigest !== "string" ||
-    value.exactSelectorDigest !== digest(value.exactSelector)
+    value.exactSelectorDigest !== canonicalJsonSha256(value.exactSelector)
   ) {
     throw new Error("authoritative materialization receipt selector binding is invalid");
   }
@@ -609,7 +545,7 @@ function validateReceiptValue(
     true,
   );
   if (
-    digest(fileInventory) !== value.fileInventoryDigest ||
+    canonicalJsonSha256(fileInventory) !== value.fileInventoryDigest ||
     !fileInventory.some((entry) => entry.file === "template.lock.json")
   ) {
     throw new Error("authoritative materialization receipt inventory digest is invalid");
@@ -689,7 +625,7 @@ async function ensureAuthoritativeIntent(input: {
         planDigest: input.plan.planDigest,
         providerId: input.plan.providerId,
         exactSelector: input.plan.exactSelector,
-        exactSelectorDigest: digest(input.plan.exactSelector),
+        exactSelectorDigest: canonicalJsonSha256(input.plan.exactSelector),
         targetPathDigest: targetPathDigest(input.plan.target),
         expectedTargetState: "missing",
         createdAt: new Date().toISOString(),
@@ -1086,10 +1022,10 @@ async function writeAuthoritativeReceipt(input: {
     plannedSelector: input.intent.exactSelector,
     plannedSelectorDigest: input.intent.exactSelectorDigest,
     exactSelector: input.exactSelector,
-    exactSelectorDigest: digest(input.exactSelector),
+    exactSelectorDigest: canonicalJsonSha256(input.exactSelector),
     targetPathDigest: input.intent.targetPathDigest,
     fileInventory: input.inventory,
-    fileInventoryDigest: digest(input.inventory),
+    fileInventoryDigest: canonicalJsonSha256(input.inventory),
     materializationSource: input.materializationSource,
     ...(input.archiveSha256 ? { archiveSha256: input.archiveSha256 } : {}),
     appliedAt: new Date().toISOString(),
@@ -1166,7 +1102,7 @@ async function persistAuthoritativeReceipt(input: {
         });
         return prior;
       }
-      if (!sameNativePath(input.plan.target, input.result.target)) {
+      if (!sameNativeTarget(input.plan.target, input.result.target)) {
         throw new Error("materialization result target does not match the public plan");
       }
       const binding = await inspectTargetBinding({
@@ -1380,7 +1316,7 @@ export function defineMaterializationOperations(options: {
             confirmationMode: confirmedPreview.confirmationMode,
             resultSetId: confirmedPreview.resultSetId,
             previewSha256: confirmedPreview.previewSha256,
-            receiptDigest: digest(input.previewReceipt),
+            receiptDigest: canonicalJsonSha256(input.previewReceipt),
           },
           expectedTargetState: "missing" as const,
           createdAt: new Date().toISOString(),
@@ -1388,7 +1324,7 @@ export function defineMaterializationOperations(options: {
         };
         const plan: MaterializationPlan = {
           ...withoutDigest,
-          planDigest: digest(withoutDigest),
+          planDigest: canonicalJsonSha256(withoutDigest),
         };
         prune();
         previewConfirmations.consumeReceipt(input.previewReceipt);
@@ -1400,7 +1336,7 @@ export function defineMaterializationOperations(options: {
           toolName: "figure_library_plan_materialize",
           invocationSource: "agent",
           providerId: input.providerId,
-          selectorDigest: digest(exactSelector),
+          selectorDigest: canonicalJsonSha256(exactSelector),
           durationMs: performance.now() - operationStartedAt,
           catalogRevision,
           libraryRevision: libraryBindingDigest(context),
@@ -1513,7 +1449,7 @@ export function defineMaterializationOperations(options: {
         if (plan.providerId !== input.expectedProviderId) {
           throw new Error("expectedProviderId does not match the cached plan");
         }
-        if (!sameNativePath(expectedTarget, plan.target)) {
+        if (!sameNativeTarget(expectedTarget, plan.target)) {
           throw new Error("expectedTarget does not match the cached plan");
         }
         if (!(await targetMissing(plan.target))) throw new Error(`target already exists: ${plan.target}`);
@@ -1600,12 +1536,4 @@ export function defineMaterializationOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerMaterializationTools(options: Omit<Parameters<typeof defineMaterializationOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineMaterializationOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

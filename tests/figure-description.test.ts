@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { figureDescriptionMarkdown, markdownPlainText, resolveFigureDescription } from "../src/figure-description.ts";
-import { buildSearchIntent, scoreSearchableTemplate } from "../src/catalog.ts";
+import { buildSearchIntent, scoreSearchableTemplate } from "../src/search-ranking.ts";
 
 test("explicit Markdown is preserved without changing the original description", () => {
   const description = "Why this chart\n\n**Context**";

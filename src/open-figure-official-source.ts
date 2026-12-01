@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
@@ -48,10 +50,6 @@ const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PLAN_TTL_MS = 30 * 60 * 1_000;
 const PLAN_LIMIT = 32;
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function nowIso(now: () => number) {
   return new Date(now()).toISOString();
 }
@@ -76,18 +74,6 @@ function validateKey(value: unknown, label: string): Ed25519PublicKeyIdentity {
   const key = ed25519PublicKeyIdentity(value.publicKeyBase64);
   if (value.keyId !== key.keyId) throw new Error(`${label} keyId is invalid`);
   return key;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 async function writeImmutableFile(file: string, bytes: Uint8Array) {
@@ -119,7 +105,7 @@ export interface OfficialOpenFigureSnapshotRefV1 {
   directory: string;
   generatedAt: string | null;
   payloadCommit: string | null;
-  /** Absent on snapshots written before 0.9.4, which were all "bundled". */
+  /** Absent on snapshots written before 0.10.0, which were all "bundled". */
   previewDelivery?: OfficialOpenFigurePreviewDelivery;
 }
 
@@ -223,7 +209,7 @@ function defaultConfig(updatedAt: string): OfficialOpenFigureConfigV1 {
 }
 
 function planDigest(plan: Omit<OfficialOpenFigureChangePlanV1, "planDigest">) {
-  return sha256(canonicalJson(plan));
+  return canonicalJsonSha256(plan);
 }
 
 export class OfficialOpenFigureSourceManager implements OfficialOpenFigureRuntime {

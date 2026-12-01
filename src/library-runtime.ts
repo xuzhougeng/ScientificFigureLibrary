@@ -1,4 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
+import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -27,10 +30,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -41,13 +40,6 @@ async function readJson(file: string): Promise<unknown> {
 
 function readJsonSync(file: string): unknown {
   return JSON.parse(fsSync.readFileSync(file, "utf8")) as unknown;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 async function immutableWriteJson(file: string, value: unknown) {
@@ -76,7 +68,7 @@ function isAbsoluteForPlatform(value: string, platform: NodeJS.Platform) {
   return pathImplementation(platform).isAbsolute(value);
 }
 
-function samePathForPlatform(left: string, right: string, platform: NodeJS.Platform) {
+export function sameLibraryBindingPath(left: string, right: string, platform = process.platform) {
   const implementation = pathImplementation(platform);
   const normalize = (value: string) => {
     const resolved = implementation.resolve(value);
@@ -207,21 +199,8 @@ export interface LibraryBindingRuntimeContext {
   environmentOverrideRoot?: string;
 }
 
-export function defaultLibraryLocatorPath(options: {
-  platform?: NodeJS.Platform;
-  env?: Environment;
-  homedir?: string;
-} = {}) {
-  const platform = options.platform ?? process.platform;
-  const environment = options.env ?? process.env;
-  const home = options.homedir ?? os.homedir();
-  const implementation = pathImplementation(platform);
-  if (platform === "win32") {
-    const appData = environment.APPDATA?.trim() || implementation.join(home, "AppData", "Roaming");
-    return implementation.join(appData, "ScientificFigureLibrary", "locator.json");
-  }
-  const configHome = environment.XDG_CONFIG_HOME?.trim() || implementation.join(home, ".config");
-  return implementation.join(configHome, "scientific-figure-library", "locator.json");
+export function defaultLibraryLocatorPath(options: UserStatePathOptions = {}) {
+  return userStatePaths(options).config("locator.json");
 }
 
 export function legacyDefaultLibraryRoot(options: {
@@ -329,7 +308,7 @@ export async function readLibraryRootMarker(root: string) {
   try {
     await assertRegularJsonFile(file, "ScientificFigureLibrary root marker");
     const value = validateRootMarker(await readJson(file));
-    return { value, digest: sha256(canonicalJson(value)), file };
+    return { value, digest: canonicalJsonSha256(value), file };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -341,7 +320,7 @@ function readLibraryRootMarkerSync(root: string) {
   try {
     assertRegularJsonFileSync(file, "ScientificFigureLibrary root marker");
     const value = validateRootMarker(readJsonSync(file));
-    return { value, digest: sha256(canonicalJson(value)), file };
+    return { value, digest: canonicalJsonSha256(value), file };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -413,7 +392,7 @@ async function readLocator(locatorPath: string, platform: NodeJS.Platform) {
   try {
     await assertRegularJsonFile(locatorPath, "ScientificFigureLibrary locator");
     const value = validateLocator(await readJson(locatorPath), platform);
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -521,7 +500,7 @@ function readLocatorSync(locatorPath: string, platform: NodeJS.Platform) {
   try {
     assertRegularJsonFileSync(locatorPath, "ScientificFigureLibrary locator");
     const value = validateLocator(readJsonSync(locatorPath), platform);
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -771,7 +750,7 @@ export interface ApplyGlobalLibraryBindingResult extends GlobalLibraryBindingRec
 }
 
 function inventoryDigest(entries: LibraryFileInventoryEntry[]) {
-  return sha256(canonicalJson(entries));
+  return canonicalJsonSha256(entries);
 }
 
 async function inventoryTree(options: {
@@ -1033,7 +1012,7 @@ export async function planGlobalLibraryBinding(options: {
   const libraryDirectory = path.resolve(options.libraryDirectory);
   if (
     options.environmentOverrideRoot &&
-    !samePathForPlatform(options.environmentOverrideRoot, libraryDirectory, process.platform)
+    !sameLibraryBindingPath(options.environmentOverrideRoot, libraryDirectory, process.platform)
   ) {
     throw new Error(
       "binding blocked by FIGURE_LIBRARY_DIR environment override: the explicit target differs",
@@ -1121,7 +1100,7 @@ export async function planGlobalLibraryBinding(options: {
   };
   return {
     ...withoutPlanDigest,
-    planDigest: sha256(canonicalJson(withoutPlanDigest)),
+    planDigest: canonicalJsonSha256(withoutPlanDigest),
   };
 }
 
@@ -1237,7 +1216,7 @@ function validateBindingPlan(plan: GlobalLibraryBindingPlanV1) {
     (plan.expectedTargetMarkerDigest !== null && !HASH.test(plan.expectedTargetMarkerDigest)) ||
     !HASH.test(plan.expectedTargetStateDigest) ||
     !HASH.test(planDigest) ||
-    sha256(canonicalJson(withoutDigest)) !== planDigest
+    canonicalJsonSha256(withoutDigest) !== planDigest
   ) {
     throw new Error("invalid global library binding plan");
   }

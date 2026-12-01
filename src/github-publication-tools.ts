@@ -1,16 +1,19 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { outcome as envelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
+import {
+  GITHUB_HOST, type GhFailureKind, type GhRunner, GhInvocationError, createGhCliRunner,
+  ghJson, optionalGhJson, readAuthAccount,
+  getBaseIdentity, repositoryContentsEndpoint, repositoryPathExists, readVerifiedBlob, createBlobs,
+} from "./github-client.ts";
+import { gitBlobSha1 } from "./git-blob.ts";
+import { userStatePaths } from "./user-state-paths.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { unzipSync, zipSync, type UnzipFileInfo, type Zippable } from "fflate";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
-import type { ToolOutcomeEnvelope } from "./library-binding-tools.ts";
 import { parsePublicProviderCatalog } from "./public-catalog-provider.ts";
 import { PERSONAL_MODULE_REPOSITORY } from "./module-catalog.ts";
 import { STRICT_SEMVER } from "./semver.ts";
@@ -21,8 +24,6 @@ export const CENTRAL_CATALOG_REPOSITORY =
   "jarxunlai/ScientificFigureLibrary-community" as const;
 export const CENTRAL_PUBLIC_PROVIDER_ID =
   "io.github.jarxunlai.scientific-figure-community" as const;
-
-const HOST = "github.com" as const;
 const BASE_BRANCH = "main" as const;
 const ARCHIVE_VALIDATION_WORKFLOW_NAME = "validate-archive-pr" as const;
 const ARCHIVE_VALIDATION_WORKFLOW_PATH = ".github/workflows/validate-archive-pr.yml" as const;
@@ -39,34 +40,10 @@ const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 128 * 1024 * 1024;
 const MAX_SINGLE_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 10_000;
-const MAX_GH_OUTPUT_BYTES = 150 * 1024 * 1024;
 const MAX_METADATA_BYTES = 1024 * 1024;
 const RECEIPT_SCHEMA = "figure-library.github-publication-pr-receipt.v1" as const;
 
 type PublicationPrAction = "archive" | "catalog";
-type GhFailureKind =
-  | "cli_missing"
-  | "not_authenticated"
-  | "credential_invalid"
-  | "insufficient_scope"
-  | "github_unreachable"
-  | "not_found"
-  | "conflict"
-  | "command_failed";
-
-export interface GhCommandResult {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  errorCode?: string;
-}
-
-export interface GhRunner {
-  run(
-    args: readonly string[],
-    options?: { stdin?: string; timeoutMs?: number },
-  ): Promise<GhCommandResult>;
-}
 
 export interface GitHubAuthRepositoryStatus {
   repository: string;
@@ -85,7 +62,7 @@ export interface GitHubAuthStatus {
     | "insufficient_scope"
     | "github_unreachable";
   login: string | null;
-  host: typeof HOST;
+  host: typeof GITHUB_HOST;
   repositories: GitHubAuthRepositoryStatus[];
   credentialStorage: "managed_by_github_cli";
   secureStorageVerified: boolean;
@@ -224,154 +201,8 @@ interface NormalizedSubmissionEvidence {
   metadata: NormalizedPublicMetadata;
 }
 
-class GhInvocationError extends Error {
-  readonly kind: GhFailureKind;
-  readonly operation: string;
-
-  constructor(kind: GhFailureKind, operation: string) {
-    super(`GitHub CLI ${operation} failed (${kind})`);
-    this.kind = kind;
-    this.operation = operation;
-  }
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function digest(value: unknown) {
-  return sha256(canonicalJson(value));
-}
-
-function gitBlobSha(value: Uint8Array) {
-  return createHash("sha1")
-    .update(`blob ${value.byteLength}\0`, "utf8")
-    .update(value)
-    .digest("hex");
-}
-
-function encodeRepositoryPath(value: string) {
-  return value.split("/").map(encodeURIComponent).join("/");
-}
-
-function classifyGhFailure(result: GhCommandResult): GhFailureKind {
-  if (result.errorCode === "ENOENT" || result.exitCode === 127) return "cli_missing";
-  const safe = `${result.stderr}\n${result.stdout}`.toLocaleLowerCase("en-US");
-  if (/not logged|authenticate|authentication required|no oauth token/u.test(safe)) return "not_authenticated";
-  if (/bad credentials|http 401|authentication token is invalid/u.test(safe)) return "credential_invalid";
-  if (/http 403|resource not accessible|insufficient scope|requires .* scope/u.test(safe)) return "insufficient_scope";
-  if (/could not resolve|connection (?:refused|reset)|timed out|network is unreachable|http 5\d\d/u.test(safe)) {
-    return "github_unreachable";
-  }
-  if (/http 404|not found/u.test(safe)) return "not_found";
-  if (/http 409|http 422|reference already exists|unprocessable/u.test(safe)) return "conflict";
-  return "command_failed";
-}
-
-function assertSafeGhArguments(args: readonly string[]) {
-  const joined = args.join(" ").toLocaleLowerCase("en-US");
-  if (
-    joined.includes("auth token") || joined.includes("--show-token") ||
-    joined.includes("hosts.yml") || joined.includes("--verbose")
-  ) throw new Error("forbidden GitHub CLI credential or verbose operation");
-  if (args[0] !== "auth" && args[0] !== "api") {
-    throw new Error("only official gh auth status and gh api operations are allowed");
-  }
-  if (args[0] === "auth" && args[1] !== "status") {
-    throw new Error("SFL never starts GitHub authentication or reads tokens");
-  }
-}
-
-/** Spawn the official GitHub CLI directly, without a shell or git remote dependency. */
-export function createGhCliRunner(): GhRunner {
-  return {
-    async run(args, options = {}) {
-      assertSafeGhArguments(args);
-      return await new Promise<GhCommandResult>((resolve) => {
-        const child = spawn("gh", [...args], {
-          shell: false,
-          windowsHide: true,
-          cwd: os.tmpdir(),
-          stdio: ["pipe", "pipe", "pipe"],
-          env: process.env,
-        });
-        const stdout: Buffer[] = [];
-        const stderr: Buffer[] = [];
-        let total = 0;
-        let settled = false;
-        let timer: NodeJS.Timeout | undefined;
-        const finish = (result: GhCommandResult) => {
-          if (settled) return;
-          settled = true;
-          if (timer) clearTimeout(timer);
-          resolve(result);
-        };
-        child.on("error", (error: NodeJS.ErrnoException) => {
-          finish({ exitCode: -1, stdout: "", stderr: "", errorCode: error.code });
-        });
-        const collect = (target: Buffer[], chunk: Buffer) => {
-          total += chunk.byteLength;
-          if (total > MAX_GH_OUTPUT_BYTES) {
-            child.kill();
-            finish({ exitCode: -1, stdout: "", stderr: "", errorCode: "OUTPUT_LIMIT" });
-          } else target.push(chunk);
-        };
-        child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk));
-        child.stderr.on("data", (chunk: Buffer) => collect(stderr, chunk));
-        child.on("close", (code) => {
-          finish({
-            exitCode: code ?? -1,
-            stdout: Buffer.concat(stdout).toString("utf8"),
-            stderr: Buffer.concat(stderr).toString("utf8"),
-          });
-        });
-        timer = setTimeout(() => {
-          child.kill();
-          finish({ exitCode: -1, stdout: "", stderr: "", errorCode: "TIMEOUT" });
-        }, options.timeoutMs ?? 60_000);
-        child.stdin.end(options.stdin, "utf8");
-      });
-    },
-  };
-}
-
-async function runGh(runner: GhRunner, args: readonly string[], options?: { stdin?: string; timeoutMs?: number }) {
-  assertSafeGhArguments(args);
-  const result = await runner.run(args, options);
-  if (result.exitCode !== 0) throw new GhInvocationError(classifyGhFailure(result), args.slice(0, 3).join(" "));
-  return result.stdout;
-}
-
-async function ghJson<T>(
-  runner: GhRunner,
-  endpoint: string,
-  options: { method?: "GET" | "POST"; body?: unknown; timeoutMs?: number } = {},
-): Promise<T> {
-  const args = ["api", endpoint, "--hostname", HOST];
-  if (options.method && options.method !== "GET") args.push("--method", options.method);
-  if (options.body !== undefined) args.push("--input", "-");
-  const output = await runGh(runner, args, {
-    ...(options.body !== undefined ? { stdin: canonicalJson(options.body) } : {}),
-    timeoutMs: options.timeoutMs,
-  });
-  try {
-    return JSON.parse(output) as T;
-  } catch {
-    throw new GhInvocationError("command_failed", `parse ${endpoint}`);
-  }
-}
-
-async function optionalGhJson<T>(runner: GhRunner, endpoint: string): Promise<T | undefined> {
-  try {
-    return await ghJson<T>(runner, endpoint);
-  } catch (error) {
-    if (error instanceof GhInvocationError && error.kind === "not_found") return undefined;
-    throw error;
-  }
 }
 
 function validatePortablePath(value: string) {
@@ -604,7 +435,7 @@ function recomputePublicationExportContentDigest(
     license: asset.license,
     source: asset.source,
   }));
-  return digest({
+  return canonicalJsonSha256({
     schema: "figure-library.public-template-content-digest.v1",
     providerId: CENTRAL_PUBLIC_PROVIDER_ID,
     templateId: submission.templateId,
@@ -957,7 +788,7 @@ function validateSubmissionFiles(files: Map<string, Uint8Array>): SubmissionInsp
     },
     preview,
     files,
-    directoryDigest: digest({ schema: "figure-library.publication-directory-identity.v1", files: inventoryIdentity }),
+    directoryDigest: canonicalJsonSha256({ schema: "figure-library.publication-directory-identity.v1", files: inventoryIdentity }),
   };
 }
 
@@ -1144,35 +975,6 @@ async function optionalRepository(runner: GhRunner, repository: string) {
   return value === undefined ? undefined : parseRepositoryMetadata(value, repository);
 }
 
-function secureStorageFromTokenSource(value: unknown) {
-  return typeof value === "string" && /(?:keyring|keychain|credential manager|wincred|secret service|libsecret)/iu.test(value);
-}
-
-async function readAuthAccount(runner: GhRunner) {
-  const authOutput = await runGh(runner, ["auth", "status", "--active", "--hostname", HOST, "--json", "hosts"]);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(authOutput) as unknown;
-  } catch {
-    throw new GhInvocationError("command_failed", "parse auth status");
-  }
-  const hostEntries = isRecord(parsed) && isRecord(parsed.hosts) ? parsed.hosts[HOST] : undefined;
-  const entries = Array.isArray(hostEntries) ? hostEntries : [];
-  const active = entries.find((entry) => isRecord(entry) && entry.active === true);
-  if (!isRecord(active)) throw new GhInvocationError("not_authenticated", "auth status");
-  if (active.state !== "success") throw new GhInvocationError("credential_invalid", "auth status");
-  // Keep the identity check equivalent to the documented `gh api user --jq .login`.
-  const loginOutput = await runGh(runner, ["api", "user", "--jq", ".login", "--hostname", HOST]);
-  const login = loginOutput.trim();
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u.test(login)) {
-    throw new GhInvocationError("credential_invalid", "api user");
-  }
-  if (typeof active.login === "string" && active.login.toLocaleLowerCase("en-US") !== login.toLocaleLowerCase("en-US")) {
-    throw new GhInvocationError("credential_invalid", "account identity mismatch");
-  }
-  return { login, secureStorageVerified: secureStorageFromTokenSource(active.tokenSource) };
-}
-
 function authFailureStatus(kind: GhFailureKind): GitHubAuthStatus["status"] {
   if (["cli_missing", "not_authenticated", "credential_invalid", "insufficient_scope", "github_unreachable"].includes(kind)) {
     return kind as GitHubAuthStatus["status"];
@@ -1180,35 +982,14 @@ function authFailureStatus(kind: GhFailureKind): GitHubAuthStatus["status"] {
   return "github_unreachable";
 }
 
-async function getBaseIdentity(runner: GhRunner, repository: string) {
-  const ref = await ghJson<Record<string, unknown>>(runner, `repos/${repository}/git/ref/heads/${BASE_BRANCH}`);
-  const object = isRecord(ref.object) ? ref.object : undefined;
-  const baseCommit = object && typeof object.sha === "string" ? object.sha : "";
-  if (!GIT_HASH.test(baseCommit)) throw new Error("GitHub base ref did not return a commit SHA");
-  const commit = await ghJson<Record<string, unknown>>(runner, `repos/${repository}/git/commits/${baseCommit}`);
-  const tree = isRecord(commit.tree) ? commit.tree : undefined;
-  const baseTree = tree && typeof tree.sha === "string" ? tree.sha : "";
-  if (!GIT_HASH.test(baseTree)) throw new Error("GitHub base commit did not return a tree SHA");
-  return { baseCommit, baseTree };
-}
-
 async function getRepositoryFile(runner: GhRunner, repository: string, ref: string, filePath: string) {
   validatePortablePath(filePath);
-  const endpoint = `repos/${repository}/contents/${encodeRepositoryPath(filePath)}?ref=${encodeURIComponent(ref)}`;
+  const endpoint = repositoryContentsEndpoint(repository, ref, filePath);
   const metadata = await ghJson<Record<string, unknown>>(runner, endpoint);
   if (metadata.type !== "file" || typeof metadata.sha !== "string" || !GIT_HASH.test(metadata.sha) || !Number.isSafeInteger(metadata.size)) {
     throw new Error(`GitHub content identity is invalid for ${filePath}`);
   }
-  const blob = await ghJson<Record<string, unknown>>(runner, `repos/${repository}/git/blobs/${metadata.sha}`, { timeoutMs: 120_000 });
-  if (blob.encoding !== "base64" || typeof blob.content !== "string") throw new Error(`GitHub blob is not base64: ${filePath}`);
-  const bytes = new Uint8Array(Buffer.from(blob.content.replace(/\s/gu, ""), "base64"));
-  if (bytes.byteLength !== metadata.size || gitBlobSha(bytes) !== metadata.sha) throw new Error(`GitHub blob identity mismatch: ${filePath}`);
-  return bytes;
-}
-
-async function repositoryPathExists(runner: GhRunner, repository: string, ref: string, filePath: string) {
-  const endpoint = `repos/${repository}/contents/${encodeRepositoryPath(filePath)}?ref=${encodeURIComponent(ref)}`;
-  return (await optionalGhJson(runner, endpoint)) !== undefined;
+  return readVerifiedBlob(runner, repository, filePath, metadata.sha, Number(metadata.size));
 }
 
 function branchName(action: PublicationPrAction, identity: PublicationIdentity, contentIdentity: string) {
@@ -1234,7 +1015,7 @@ function proposedFiles(files: Map<string, Uint8Array>, action: PublicationPrActi
 }
 
 function planWithDigest(plan: Omit<GitHubPublicationPrPlan, "planDigest">): GitHubPublicationPrPlan {
-  return { ...plan, planDigest: digest(plan) };
+  return { ...plan, planDigest: canonicalJsonSha256(plan) };
 }
 
 function archivePath(identity: PublicationIdentity) {
@@ -1456,7 +1237,7 @@ async function buildArchivePlan(runner: GhRunner, submissionDirectory: string): 
   const archive = createDeterministicZip(source.files);
   const archiveDigest = sha256(archive);
   const targetPath = archivePath(source.identity);
-  const base = await getBaseIdentity(runner, CENTRAL_ARCHIVE_REPOSITORY);
+  const base = await getBaseIdentity(runner, CENTRAL_ARCHIVE_REPOSITORY, BASE_BRANCH);
   if (await repositoryPathExists(runner, CENTRAL_ARCHIVE_REPOSITORY, base.baseCommit, targetPath)) {
     throw new Error("the immutable Archive path already exists");
   }
@@ -1610,7 +1391,7 @@ async function buildCatalogPlan(
     throw new Error("merged Archive identity does not match the user's expected template and release");
   }
   if (observed.archivePath !== archivePath(inspection.identity)) throw new Error("merged Archive path disagrees with its immutable internal identity");
-  const base = await getBaseIdentity(runner, CENTRAL_CATALOG_REPOSITORY);
+  const base = await getBaseIdentity(runner, CENTRAL_CATALOG_REPOSITORY, BASE_BRANCH);
   const [catalogBytes, previewManifestBytes] = await Promise.all([
     getRepositoryFile(runner, CENTRAL_CATALOG_REPOSITORY, base.baseCommit, "catalog/catalog.json"),
     getRepositoryFile(runner, CENTRAL_CATALOG_REPOSITORY, base.baseCommit, "catalog/preview-manifest.json"),
@@ -1638,7 +1419,7 @@ async function buildCatalogPlan(
     basePreviewManifest as unknown as Record<string, unknown>,
   );
   const head = await prepareHead(runner, account.login, CENTRAL_CATALOG_REPOSITORY);
-  const fileIdentity = digest(proposedFiles(files, "catalog"));
+  const fileIdentity = canonicalJsonSha256(proposedFiles(files, "catalog"));
   const branch = branchName("catalog", inspection.identity, fileIdentity);
   const rawUrl = `https://raw.githubusercontent.com/${CENTRAL_ARCHIVE_REPOSITORY}/${archive.commit}/${archive.path}`;
   const plan = planWithDigest({
@@ -1681,17 +1462,6 @@ async function buildCatalogPlan(
     written: false,
   });
   return { plan, files };
-}
-
-function defaultReceiptDirectory() {
-  if (process.platform === "win32") {
-    const root = process.env.LOCALAPPDATA?.trim();
-    return root
-      ? path.join(root, "ScientificFigureLibrary", "github-publication-receipts")
-      : path.join(os.homedir(), "AppData", "Local", "ScientificFigureLibrary", "github-publication-receipts");
-  }
-  const root = process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), ".local", "share");
-  return path.join(root, "scientific-figure-library", "github-publication-receipts");
 }
 
 async function readReceipt(receiptDirectory: string, operationId: string) {
@@ -1789,22 +1559,6 @@ async function ensureFork(runner: GhRunner, plan: GitHubPublicationPrPlan) {
   requireWritableRepository(metadata);
 }
 
-async function createBlobs(runner: GhRunner, repository: string, files: Map<string, Uint8Array>) {
-  const blobs = new Map<string, string>();
-  for (const [filePath, bytes] of [...files.entries()].sort(([left], [right]) => compareCanonicalStrings(left, right))) {
-    const result = await ghJson<Record<string, unknown>>(runner, `repos/${repository}/git/blobs`, {
-      method: "POST",
-      body: { content: Buffer.from(bytes).toString("base64"), encoding: "base64" },
-      timeoutMs: 120_000,
-    });
-    if (typeof result.sha !== "string" || !GIT_HASH.test(result.sha) || result.sha !== gitBlobSha(bytes)) {
-      throw new Error(`GitHub returned a mismatched blob identity for ${filePath}`);
-    }
-    blobs.set(filePath, result.sha);
-  }
-  return blobs;
-}
-
 async function findExistingPr(runner: GhRunner, plan: GitHubPublicationPrPlan) {
   const owner = plan.head.repository.split("/")[0];
   const endpoint = `repos/${plan.target.repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:${plan.head.branch}`)}&base=${BASE_BRANCH}`;
@@ -1838,7 +1592,7 @@ async function verifyExistingBranch(runner: GhRunner, plan: GitHubPublicationPrP
     `repos/${plan.target.repository}/compare/${plan.target.baseCommit}...${encodeURIComponent(`${plan.expectedGithubLogin}:${plan.head.branch}`)}`,
   );
   const changed = Array.isArray(comparison.files) ? comparison.files : [];
-  const expected = new Map([...files.entries()].map(([name, bytes]) => [name, gitBlobSha(bytes)]));
+  const expected = new Map([...files.entries()].map(([name, bytes]) => [name, gitBlobSha1(bytes)]));
   if (changed.length !== expected.size) throw new Error("existing publication branch changed an unexpected number of files");
   for (const item of changed) {
     if (!isRecord(item) || typeof item.filename !== "string" || typeof item.sha !== "string" || expected.get(item.filename) !== item.sha) {
@@ -1848,7 +1602,7 @@ async function verifyExistingBranch(runner: GhRunner, plan: GitHubPublicationPrP
 }
 
 async function createOrRecoverPullRequest(runner: GhRunner, plan: GitHubPublicationPrPlan, files: Map<string, Uint8Array>) {
-  const currentBase = await getBaseIdentity(runner, plan.target.repository);
+  const currentBase = await getBaseIdentity(runner, plan.target.repository, BASE_BRANCH);
   if (currentBase.baseCommit !== plan.target.baseCommit || currentBase.baseTree !== plan.target.baseTree) {
     throw new Error("GitHub target base changed after planning");
   }
@@ -1924,28 +1678,6 @@ async function createOrRecoverPullRequest(runner: GhRunner, plan: GitHubPublicat
   return { number: created.number, url: created.html_url, commit: commitSha, replayed: false };
 }
 
-function envelope(
-  outcome: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"] = "none",
-): ToolOutcomeEnvelope {
-  return { schema: "figure-library.tool-outcome.v1", outcome, terminal: true, retrySameCall: false, code, summary, nextAction };
-}
-
-function response(value: ToolOutcomeEnvelope, details: Record<string, unknown> = {}, lines: string[] = []): CallToolResult {
-  return {
-    content: [{
-      type: "text",
-      text: [
-        `OUTCOME: ${value.outcome}`, "TERMINAL: true", "RETRY_SAME_CALL: false",
-        `CODE: ${value.code}`, `NEXT_ACTION: ${value.nextAction}`, value.summary, ...lines,
-      ].join("\n"),
-    }],
-    structuredContent: { envelope: value, ...details },
-  };
-}
-
 function toolFailure(prefix: string, error: unknown): CallToolResult {
   if (error instanceof GhInvocationError) {
     const code = `github_${error.kind}`;
@@ -1966,7 +1698,7 @@ export class GitHubPublicationService {
 
   constructor(options: { ghRunner?: GhRunner; receiptDirectory?: string; now?: () => Date } = {}) {
     this.#runner = options.ghRunner ?? createGhCliRunner();
-    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? defaultReceiptDirectory());
+    this.#receiptDirectory = path.resolve(options.receiptDirectory ?? userStatePaths().data("github-publication-receipts"));
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1990,7 +1722,7 @@ export class GitHubPublicationService {
         schema: "figure-library.github-auth-status.v1",
         status: authFailureStatus(kind),
         login: null,
-        host: HOST,
+        host: GITHUB_HOST,
         repositories: [CENTRAL_ARCHIVE_REPOSITORY, CENTRAL_CATALOG_REPOSITORY, PERSONAL_MODULE_REPOSITORY].map((repository) => ({
           repository, permission: "unavailable", archived: null, disabled: null,
         })),
@@ -2009,7 +1741,7 @@ export class GitHubPublicationService {
         schema: "figure-library.github-auth-status.v1",
         status: "authenticated",
         login: account.login,
-        host: HOST,
+        host: GITHUB_HOST,
         repositories,
         credentialStorage: "managed_by_github_cli",
         secureStorageVerified: account.secureStorageVerified,
@@ -2021,7 +1753,7 @@ export class GitHubPublicationService {
         schema: "figure-library.github-auth-status.v1",
         status: authFailureStatus(kind),
         login: account.login,
-        host: HOST,
+        host: GITHUB_HOST,
         repositories: [CENTRAL_ARCHIVE_REPOSITORY, CENTRAL_CATALOG_REPOSITORY, PERSONAL_MODULE_REPOSITORY].map((repository) => ({
           repository,
           permission: "unavailable",
@@ -2038,7 +1770,7 @@ export class GitHubPublicationService {
   authInstructions() {
     return {
       schema: "figure-library.github-auth-instructions.v1",
-      host: HOST,
+      host: GITHUB_HOST,
       command: "gh auth login --hostname github.com --web --git-protocol https --scopes public_repo",
       launchedBySfl: false,
       tokenReadBySfl: false,
@@ -2207,12 +1939,4 @@ export function defineGitHubPublicationOperations(options: {
     },
   );
   return service;
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerGitHubPublicationTools(options: Omit<Parameters<typeof defineGitHubPublicationOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineGitHubPublicationOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

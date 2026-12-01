@@ -13,13 +13,12 @@ import {
   announceSelectionChange,
   mountExactPreviewImage,
   openCandidateDetail,
-  parseSearchResult,
   renderCandidateCards,
   renderPlotSetBar,
-  type Candidate,
-  type SearchResult,
 } from "../app/view.ts";
+import { parseSearchResult, type Candidate, type SearchResult } from "../app/search-result.ts";
 import { VERSION } from "../src/version.ts";
+import { BrowsingSession } from "../app/browsing-session.ts";
 import { createIcon, setButtonContent } from "../app/icons.ts";
 import { mountPlottingTips } from "../app/plotting-tips.ts";
 
@@ -112,6 +111,30 @@ function searchResult(candidates: Candidate[]): SearchResult {
   };
 }
 
+test("page history and selected candidates share a result-set lifetime, not a page lifetime", () => {
+  const first = candidate("org.figureya.module", "one", "ready");
+  const second = candidate("org.figureya.module", "two", "ready");
+  const page1 = searchResult([first]);
+  const page2 = searchResult([second]);
+  page2.pagination.pageIndex = 2;
+  const session = new BrowsingSession(1);
+  session.show(page1);
+  assert.equal(session.setSelected(first, true), "applied");
+  session.show(page2);
+  assert.equal(session.previousPage, page1);
+  assert.equal(session.setSelected(second, true), "limit");
+  assert.deepEqual([...session.selection.values()], [first]);
+  session.show(page1);
+  assert.equal(session.setSelected(first, false), "applied");
+  session.show(page2);
+  assert.equal(session.setSelected(second, true), "applied");
+  session.show({ ...page2, resultSetId: "another-result", candidates: [{ ...second }] });
+  assert.equal(session.previousPage, undefined);
+  assert.equal(session.selection.size, 0);
+  assert.equal(session.setSelected(second, true), "stale");
+  assert.equal(session.selection.size, 0);
+});
+
 test("UI icons use accessible inline SVG and preserve visible button labels", () => {
   const window = createTestWindow();
   const document = window.document as unknown as Document;
@@ -190,6 +213,10 @@ test("search result hydrates App thumbnails from component-only metadata", () =>
   const parsed = parseSearchResult(structured, {
     candidatePreviews: {
       [rawCandidate.candidateId]: {
+        // Component-only delivery data is never authoritative for these fields.
+        providerId: "wrong-provider",
+        exactSelector: null,
+        reviewStatus: "approved",
         previewDataUrl: dataUrl,
         previewMimeType: "image/png",
         previewByteLength: 68,
@@ -197,6 +224,9 @@ test("search result hydrates App thumbnails from component-only metadata", () =>
       },
     },
   });
+  assert.equal(parsed?.candidates[0]?.providerId, rawCandidate.providerId);
+  assert.deepEqual(parsed?.candidates[0]?.exactSelector, rawCandidate.exactSelector);
+  assert.equal(parsed?.candidates[0]?.reviewStatus, rawCandidate.reviewStatus);
   assert.equal(parsed?.candidates[0]?.previewDataUrl, dataUrl);
 });
 
@@ -1190,7 +1220,7 @@ test("Local titles use readable English subtitles and technical states are folde
   item.title = "转录因子基序富集注释热图"; item.titleEn = "Annotated TF Motif Enrichment Heatmap";
   item.warnings = ["synthetic_values", "upstream_not_run"];
   const cards = document.createElement("div"), empty = document.createElement("div");
-  const result = { candidates: [item], resultSetId: "bilingual-result" } as SearchResult;
+  const result = { ...searchResult([item]), resultSetId: "bilingual-result" };
   renderCandidateCards({ document, cards, empty, result, onDetail() {} });
   assert.equal(cards.querySelector(".module-title-en")?.textContent, item.titleEn);
   assert.doesNotMatch(cards.textContent ?? "", /synthetic_values|upstream_not_run/);
@@ -1206,4 +1236,35 @@ test("Local titles use readable English subtitles and technical states are folde
   item.titleEn = item.title;
   renderCandidateCards({ document, cards, empty, result, onDetail() {} });
   assert.equal(cards.querySelector(".module-title-en"), null);
+});
+
+test("browsing shows human-readable card labels without a meaningless search score", () => {
+  const window = createTestWindow();
+  const document = window.document;
+  const cards = document.createElement("section"), empty = document.createElement("div");
+  const result = searchResult([candidate("org.figureya.module", "bar", "ready")]);
+  for (const query of ["", "bar"]) {
+    renderCandidateCards({ document, cards, empty, result: { ...result, query }, onDetail() {} });
+    assert.match(cards.textContent ?? "", /绘图模板/u);
+    assert.doesNotMatch(cards.textContent ?? "", /plot_template/u);
+    assert.equal(Boolean(cards.querySelector(".score")), Boolean(query));
+  }
+});
+
+test("match basis is visible in details as plain source text, or explicitly as inference", () => {
+  const document = createTestWindow().document as unknown as Document;
+  const opener = document.createElement("button"); document.body.append(opener);
+  const item = candidate("org.figureya.module", "heatmap", "ready");
+  function open() { return openCandidateDetail({ document, candidate: item, opener, serverToolsAvailable: true, updateModelContextAvailable: true, onRequestExactPreview() {}, onRequestAgentReview() {} }); }
+  let detail = open();
+  assert.equal(detail.dialog.querySelector(".match-evidence"), null); detail.closeButton.click();
+  item.matchEvidence = { kind: "literal", field: "description", text: "<img src=x> Heatmap" };
+  detail = open();
+  const evidence = detail.dialog.querySelector(".match-evidence")!;
+  assert.match(evidence.textContent!, /说明原文：<img src=x> Heatmap/);
+  assert.equal(evidence.querySelector("img"), null);
+  assert.equal(evidence.closest(".detail-technical-panel"), null); detail.closeButton.click();
+  item.matchEvidence = { kind: "inferred", reason: "图型分组匹配：热图" };
+  detail = open();
+  assert.match(detail.dialog.querySelector(".match-evidence")!.textContent!, /推断：图型分组/); detail.closeButton.click();
 });

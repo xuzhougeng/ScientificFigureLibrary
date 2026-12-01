@@ -1,14 +1,12 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { withCrossRuntimeWriteLock } from "../src/cross-runtime-lock.ts";
 import { ensureLibraryRootMarker } from "../src/library-runtime.ts";
-import { registerLifecycleTools } from "../src/lifecycle-tools.ts";
+import { defineLifecycleOperations } from "../src/lifecycle-tools.ts";
 import { VersionedTemplateLibrary } from "../src/versioned-library.ts";
 
 function record(value: unknown): Record<string, unknown> {
@@ -41,23 +39,13 @@ async function startLifecycleClient(root: string, writesEnabled = true) {
         legacyDefault: true,
         contextKey: `unbound:${root}`,
       });
-  const server = new McpServer({ name: "Lifecycle tools test", version: "0.5.0" });
-  registerLifecycleTools({ server, currentLibrary: async () => library });
-  const client = new Client({ name: "lifecycle-tools-test", version: "0.5.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineLifecycleOperations({ operations, currentLibrary: async () => library }));
   return { client, server, library };
 }
 
 async function startSwitchableLifecycleClient(initialLibrary: VersionedTemplateLibrary) {
   let library = initialLibrary;
-  const server = new McpServer({ name: "Switchable lifecycle tools test", version: "0.5.0" });
-  registerLifecycleTools({ server, currentLibrary: async () => library });
-  const client = new Client({ name: "switchable-lifecycle-tools-test", version: "0.5.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineLifecycleOperations({ operations, currentLibrary: async () => library }));
   return {
     client,
     server,
@@ -102,6 +90,7 @@ test("core lifecycle registration omits Capture/project pins and missing confirm
     assert.ok(Array.isArray(outcome.missingConfirmations));
     assert.ok(outcome.missingConfirmations.length > 0);
     assert.ok(outcome.missingConfirmations.includes("application"));
+    assert.ok(toolText(missing).includes(`SUMMARY: ${outcome.summary}\nMISSING_CONFIRMATIONS: ${outcome.missingConfirmations.join(", ")}\nNEXT_ACTION: ${outcome.nextAction}`));
     assert.match(toolText(missing), /^OUTCOME: needs_user_input\nTERMINAL: true\nRETRY_SAME_CALL: false/mu);
   } finally {
     await connection.client.close();

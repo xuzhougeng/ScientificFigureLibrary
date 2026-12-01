@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { ZIP_PLUGIN_TARGETS, pluginZipName } from "./plugin-zip-targets.mjs";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
-import { STANDARD_TOOL_NAMES } from "./package-release-lib.mjs";
+import { STANDARD_TOOL_NAMES } from "./standard-tool-inventory.mjs";
 import { WISP_UPDATE_MANIFEST } from "./wisp-update-manifest.mjs";
 
 export { WISP_UPDATE_MANIFEST };
@@ -71,37 +72,6 @@ export const LOCAL_CLIENT_ROWS = Object.freeze([
   },
 ]);
 
-export const PLUGIN_HOSTS = Object.freeze([
-  {
-    id: "wisp",
-    labelEn: "Wisp Science",
-    labelZh: "Wisp Science",
-    installEn: "Settings -> Plugins",
-    installZh: "设置 -> 插件",
-  },
-  {
-    id: "codex",
-    labelEn: "Codex",
-    labelZh: "Codex",
-    installEn: "Install the host plugin from the ZIP",
-    installZh: "按宿主插件方式安装 ZIP",
-  },
-  {
-    id: "claude",
-    labelEn: "Claude Code",
-    labelZh: "Claude Code",
-    installEn: "Install the host plugin from the ZIP",
-    installZh: "按宿主插件方式安装 ZIP",
-  },
-  {
-    id: "cursor",
-    labelEn: "Cursor",
-    labelZh: "Cursor",
-    installEn: "Unzip to `~/.cursor/plugins/local/figure-library/`",
-    installZh: "解压到 `~/.cursor/plugins/local/figure-library/`",
-  },
-]);
-
 export function localClientFileName(version, id, ext, noNode = false) {
   return `ScientificFigureLibrary-${version}-${id}${noNode ? "-no-node" : ""}.${ext}`;
 }
@@ -115,10 +85,6 @@ export function hasLocalClientInstallers(version) {
   assertProductVersion(version);
   const [major, minor, patch] = version.split(".").map(Number);
   return major > 0 || minor > 9 || (minor === 9 && patch > 2);
-}
-
-export function pluginFileName(host, version) {
-  return `scientific-figure-library-${host}-${version}.zip`;
 }
 
 export function npmTarballName(version) {
@@ -138,8 +104,8 @@ export function expectedReleaseAssets(version) {
       names.push(file, `${file}.sha256`);
     }
   }
-  for (const host of PLUGIN_HOSTS) {
-    const file = pluginFileName(host.id, version);
+  for (const host of ZIP_PLUGIN_TARGETS) {
+    const file = pluginZipName(host.id, version);
     names.push(file, `${file}.sha256`);
   }
   const tarball = npmTarballName(version);
@@ -252,7 +218,7 @@ export async function verifyReleaseDirectory(directory, version) {
     }
   }
 
-  const zipName = pluginFileName("wisp", version);
+  const zipName = pluginZipName("wisp", version);
   const zip = files.get(zipName);
   const feed = JSON.parse(Buffer.from(files.get(WISP_UPDATE_MANIFEST)).toString("utf8"));
   const digest = createHash("sha256").update(zip).digest("hex");
@@ -516,8 +482,8 @@ function localClientRow(row, { version, repo, sizes, lang }) {
 }
 
 function pluginRows({ version, repo, sizes, lang }) {
-  const rows = PLUGIN_HOSTS.map((host) => {
-    const name = pluginFileName(host.id, version);
+  const rows = ZIP_PLUGIN_TARGETS.map((host) => {
+    const name = pluginZipName(host.id, version);
     const link = `[${"`"}${name}${"`"}](${downloadUrl(repo, version, name)})`;
     const size = formatAssetSize(requireSize(sizes, name));
     const label = lang === "zh" ? host.labelZh : host.labelEn;

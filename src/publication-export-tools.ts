@@ -1,15 +1,16 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { outcome as envelope, structuredConfirmationTerminal as reply } from "./tool-outcome.ts";
+import { targetPathDigest } from "./native-target.ts";
+import type { OperationRegistry } from "./service/operations.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { PNG } from "pngjs";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { withCrossRuntimeWriteLock } from "./cross-runtime-lock.ts";
-import type { CurrentLibraryContext, ToolOutcomeEnvelope } from "./library-binding-tools.ts";
+import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import { assertLibraryOperationContext, readLibraryRootMarker, type LibraryOperationContext } from "./library-runtime.ts";
 import {
   LOCAL_LIBRARY_PROVIDER_ID,
@@ -150,53 +151,6 @@ type PublicationExportFaultPoint = "after_export_intent" | "before_export_receip
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function digest(value: unknown) {
-  return createHash("sha256").update(canonicalJson(value)).digest("hex");
-}
-
-function sha256(bytes: Uint8Array | string) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function envelope(
-  result: ToolOutcomeEnvelope["outcome"],
-  code: string,
-  summary: string,
-  nextAction: ToolOutcomeEnvelope["nextAction"] = "none",
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome: result,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-  };
-}
-
-function reply(
-  value: ToolOutcomeEnvelope,
-  details: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [{
-      type: "text",
-      text: [
-        `OUTCOME: ${value.outcome}`,
-        "TERMINAL: true",
-        "RETRY_SAME_CALL: false",
-        `CODE: ${value.code}`,
-        `NEXT_ACTION: ${value.nextAction}`,
-        value.summary,
-        ...lines,
-      ].join("\n"),
-    }],
-    structuredContent: { envelope: value, ...details },
-  };
 }
 
 function failure(error: unknown): CallToolResult {
@@ -404,12 +358,6 @@ async function requireLibraryContext(context: CurrentLibraryContext): Promise<Li
   return { libraryId: marker.value.libraryId, configRevision: context.snapshot.configRevision };
 }
 
-function targetPathDigest(target: string) {
-  let normalized = path.resolve(target).normalize("NFC");
-  if (process.platform === "win32") normalized = normalized.toLocaleLowerCase("en-US");
-  return digest({ schema: "figure-library.native-target-path.v1", platform: process.platform, path: normalized });
-}
-
 function intentPath(context: CurrentLibraryContext, operationId: string) {
   return path.join(context.snapshot.root, "store", "operations", "intents", "publication-exports", `${operationId}.json`);
 }
@@ -438,7 +386,7 @@ function validateIntent(value: unknown): ExportIntent {
   if (
     plan.schema !== "figure-library.publication-export-plan.v1" ||
     plan.planDigest !== value.planDigest ||
-    digest((({ planDigest: _planDigest, ...withoutDigest }) => withoutDigest)(plan)) !== plan.planDigest ||
+    canonicalJsonSha256((({ planDigest: _planDigest, ...withoutDigest }) => withoutDigest)(plan)) !== plan.planDigest ||
     canonicalJson(plan.exactSelector) !== canonicalJson(value.exactSelector) ||
     value.exactSelectorDigest !== exactSelectorDigest(value.exactSelector)
   ) {
@@ -463,7 +411,7 @@ function validateReceipt(value: unknown): ExportReceipt {
       !HASH.test(entry.sha256)
     ) ||
     value.exactSelectorDigest !== exactSelectorDigest(value.exactSelector) ||
-    value.inventoryDigest !== digest(value.inventory)
+    value.inventoryDigest !== canonicalJsonSha256(value.inventory)
   ) {
     throw new Error("publication export receipt digest mismatch");
   }
@@ -619,7 +567,7 @@ export async function createPublicationExportPlan(input: {
     expectedTargetState: "missing" as const,
     written: false as const,
   };
-  return { ...withoutDigest, planDigest: digest(withoutDigest) };
+  return { ...withoutDigest, planDigest: canonicalJsonSha256(withoutDigest) };
 }
 
 function outputTemplate(plan: PublicationExportPlan, contentDigest: string) {
@@ -646,7 +594,7 @@ function outputTemplate(plan: PublicationExportPlan, contentDigest: string) {
 
 function publicationContentDigest(plan: PublicationExportPlan) {
   const selected = plan.declarations.filter((item) => item.include);
-  return digest({
+  return canonicalJsonSha256({
     schema: "figure-library.public-template-content-digest.v1",
     providerId: PUBLIC_PROVIDER_ID,
     templateId: plan.exactSelector.identity.templateId,
@@ -1011,7 +959,7 @@ export function definePublicationExportOperations(options: {
           targetPathDigest: targetPathDigest(target),
           submissionContentDigest: applied.contentDigest,
           inventory: applied.inventory,
-          inventoryDigest: digest(applied.inventory),
+          inventoryDigest: canonicalJsonSha256(applied.inventory),
           appliedAt: new Date().toISOString(),
         };
         await options.faultInjector?.("before_export_receipt", {
@@ -1045,12 +993,4 @@ export function definePublicationExportOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerPublicationExportTools(options: Omit<Parameters<typeof definePublicationExportOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = definePublicationExportOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

@@ -1,11 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson } from "./canonical-json.ts";
 import type { MutableProviderRegistry } from "./provider-registry.ts";
 import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID } from "./providers.ts";
 import { COMMUNITY_PROVIDER_ID } from "./public-catalog-provider.ts";
-import { providerSourcePaths } from "./provider-sources.ts";
+import { userStatePaths } from "./user-state-paths.ts";
 
 export const BUNDLED_PROVIDER_PREFERENCES_SCHEMA = "figure-library.bundled-provider-preferences.v1" as const;
 export const BUNDLED_PROVIDER_CHANGE_PLAN_SCHEMA = "figure-library.bundled-provider-change-plan.v1" as const;
@@ -22,7 +22,7 @@ export function isRemovableBundledProviderId(value: string) {
   return REMOVABLE_BUNDLED_PROVIDER_IDS.has(value);
 }
 
-export function bundledPreferencesFile(configRoot = providerSourcePaths().configRoot) {
+export function bundledPreferencesFile(configRoot = userStatePaths().config()) {
   return path.join(configRoot, "bundled-provider-preferences.json");
 }
 
@@ -42,19 +42,8 @@ export interface BundledProviderChangePlan {
   planDigest: string;
 }
 
-function sha256(value: string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function nowIso() {
   return new Date().toISOString();
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 export class BundledProviderPreferenceStore {
@@ -129,7 +118,7 @@ export class BundledProviderPreferenceStore {
       ],
       createdAt: nowIso(),
     };
-    const plan = { ...publicPlan, planDigest: sha256(canonicalJson(publicPlan)) };
+    const plan = { ...publicPlan, planDigest: canonicalJsonSha256(publicPlan) };
     this.plans.set(plan.planDigest, { plan, expiresAt: Date.now() + PLAN_TTL_MS });
     return plan;
   }

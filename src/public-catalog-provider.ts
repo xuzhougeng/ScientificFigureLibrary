@@ -1,15 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { crc32 } from "./crc32.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
 import { PNG } from "pngjs";
-import {
-  buildSearchIntent,
-  compareSearchHits,
-  keepSearchHit,
-  normalizeSearchText,
-  scoreSearchableTemplate,
-} from "./catalog.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
 import {
   canonicalJson,
   compareCanonicalStrings,
@@ -36,7 +32,7 @@ import type {
   TemplateCandidate,
 } from "./types.ts";
 import { STRICT_SEMVER } from "./semver.ts";
-import { legacyValidationStateFromExecutionStatus } from "./versioned-library.ts";
+import { legacyValidationState } from "./validation-state.ts";
 
 export const COMMUNITY_PROVIDER_ID =
   "io.github.jarxunlai.scientific-figure-community" as const;
@@ -216,21 +212,6 @@ interface ArchiveInventoryEntry {
   path: string;
   bytes: number;
   sha256: string;
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function crc32(value: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of value) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -772,14 +753,12 @@ export async function createPublicCatalogSnapshot(options: {
     }
     previews.set(entry.preview.path, bytes);
   }
-  const revision = options.revision ?? sha256(
-    canonicalJson({
-      schema: "figure-library.public-catalog-snapshot-revision.v1",
-      providerId: catalog.provider.providerId,
-      catalogSha256,
-      previewManifestSha256,
-    }),
-  );
+  const revision = options.revision ?? canonicalJsonSha256({
+    schema: "figure-library.public-catalog-snapshot-revision.v1",
+    providerId: catalog.provider.providerId,
+    catalogSha256,
+    previewManifestSha256,
+  });
   return {
     catalog,
     catalogBytes,
@@ -1709,29 +1688,27 @@ function assertPublicContentDigest(
       plotExecutionByRecipient: _plotExecutionByRecipient,
       ...publicMetadata
     } = template.metadata;
-    observed = sha256(
-      canonicalJson({
-        schema: "figure-library.public-template-content-digest.v1",
-        providerId: entry.providerId,
-        templateId: entry.templateId,
-        releaseVersion: entry.releaseVersion,
-        metadata: publicMetadata,
-        licenses: {
-          code: entry.licenses.code,
-          content: entry.licenses.content,
-          documentation: entry.licenses.documentation,
-        },
-        assets: assets.map((asset) => ({
-          path: asset.path,
-          bytes: asset.bytes,
-          sha256: asset.sha256,
-          role: asset.role,
-          license: asset.license,
-          source: asset.source,
-        })),
-        render: template.render,
-      }),
-    );
+    observed = canonicalJsonSha256({
+      schema: "figure-library.public-template-content-digest.v1",
+      providerId: entry.providerId,
+      templateId: entry.templateId,
+      releaseVersion: entry.releaseVersion,
+      metadata: publicMetadata,
+      licenses: {
+        code: entry.licenses.code,
+        content: entry.licenses.content,
+        documentation: entry.licenses.documentation,
+      },
+      assets: assets.map((asset) => ({
+        path: asset.path,
+        bytes: asset.bytes,
+        sha256: asset.sha256,
+        role: asset.role,
+        license: asset.license,
+        source: asset.source,
+      })),
+      render: template.render,
+    });
   }
   if (observed !== entry.contentDigest || submission.contentDigest !== observed) {
     throw new Error("public archive contentDigest does not match its declared public content");
@@ -2158,6 +2135,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
         sourceLabel: this.descriptor.sourceLabel,
         title: entry.title,
         retrievalScore: request.browse ? 1 : evidence.score,
+        ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
         matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
         reasons: request.browse ? ["图库浏览"] : evidence.reasons,
         warnings: [
@@ -2187,7 +2165,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
         reviewStatus: "not_reviewed",
         codeStatus: "provided",
         executionStatus: "not_run",
-        validationState: legacyValidationStateFromExecutionStatus("not_run"),
+        validationState: legacyValidationState("not_run"),
         upstreamStatus: "published",
         license: `${entry.licenses.code}; ${entry.licenses.content}; ${entry.licenses.documentation}`,
         sourceUrl: rawArchiveUrl(entry.archive),

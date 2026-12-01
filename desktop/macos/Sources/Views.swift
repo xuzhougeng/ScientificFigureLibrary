@@ -18,8 +18,8 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                 if !model.ready {
                     VStack(spacing: 18) { ProgressView(); Text(model.error ?? "正在启动本地知识库…"); Button("重试") { Task { await model.start() } }; if model.backend.usesSystemNode { Button("选择本机 Node…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false; if panel.runModal() == .OK, let url = panel.url { UserDefaults.standard.set(url.path, forKey: "SFLNodeBinary"); Task { await model.start() } } } } }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    if model.setupRequired && currentSection != .settings {
-                        HStack { Label("先选择图库存储位置和本地工作区", systemImage: "folder.badge.gearshape"); Spacer(); Button("设置目录") { model.section = .settings } }.padding().background(libraryGreen.opacity(0.10))
+                    if model.libraryBinding.bound == false && (currentSection == .library || currentSection == .add) {
+                        HStack { Label("先设置保存参考图和草稿的图库位置", systemImage: "folder.badge.gearshape"); Spacer(); Button("设置图库位置") { model.section = .settings } }.padding().background(libraryGreen.opacity(0.10))
                     }
                     if model.showUpdateBanner {
                         HStack {
@@ -58,7 +58,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .candidate(let value): CandidateView(model: model, candidate: value)
+            case .candidate(let detail): CandidateView(model: model, detail: detail).id(detail.id)
             case .library(let value): LibraryDetailView(model: model, detail: value)
             case .plan(let value): PlanView(model: model, plan: value)
             case .galleryCache(let plan): GalleryCacheView(model: model, plan: plan)
@@ -73,9 +73,10 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 @MainActor struct FavoriteButton: View {
     @ObservedObject var model: LibraryModel
     let candidate: JSON
+    let resultSetId: String
     var active: Bool { model.favorite(candidate) != nil }
     var body: some View {
-        Button { model.perform { try await model.toggleFavorite(candidate) } } label: {
+        Button { model.perform { try await model.toggleFavorite(candidate, resultSetId: resultSetId) } } label: {
             Image(systemName: active ? "star.fill" : "star").foregroundStyle(active ? Color.orange : Color.secondary)
         }
         .help(active ? "取消收藏" : "收藏模板")
@@ -127,6 +128,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 @MainActor struct DiscoverView: View {
     @ObservedObject var model: LibraryModel
     var candidates: [JSON] { model.result["candidates"].array }
+    var hasSearchFilters: Bool { !model.provider.isEmpty || !model.customTagFilter.isEmpty || !model.dataProfile.isEmpty }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -156,14 +158,35 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                 }
                 if model.syncingGallery && candidates.isEmpty {
                     VStack(spacing: 16) { ProgressView(); Text("正在同步图库…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 80)
-                } else if candidates.isEmpty { VStack(spacing: 12) { Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary); Text("图片与代码，成为下一次研究的起点").font(.headline); Text("打开图库即浏览全部图片。可用搜索或常见图形筛选。自己的资产在「我的图库」，也可以「创建参考图」。").foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 80) }
+                } else if candidates.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary)
+                        if model.result == .null {
+                            Text("浏览图库或搜索图形").font(.headline)
+                            Text("可以输入图形名称，也可以使用上面的常见图形。").foregroundStyle(.secondary)
+                        } else if !model.result["query"].string.isEmpty {
+                            Text("没有找到与“\(model.result["query"].string)”匹配的图片").font(.headline)
+                            Text(hasSearchFilters ? "可以先放宽筛选，保留关键词继续搜索。" : "试试更短的名称，或浏览全部图片。").foregroundStyle(.secondary)
+                            if !hasSearchFilters { Button("浏览全部图片") { model.perform { try await model.gallery() } }.disabled(model.busy) }
+                        } else {
+                            Text("当前范围没有图片").font(.headline)
+                            Text("检查来源或标签筛选；也可以在「连接外部图库」查看来源状态。").foregroundStyle(.secondary)
+                        }
+                        if model.result != .null && hasSearchFilters {
+                            Button("清除筛选，保留搜索词") { model.perform {
+                                model.provider = ""; model.customTagFilter = ""; model.dataProfile = ""
+                                try await model.search()
+                            } }.disabled(model.busy)
+                        }
+                    }.frame(maxWidth: .infinity).padding(.vertical, 80)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230, maximum: 360))], spacing: 20) {
                     ForEach(candidates.indices, id: \.self) { index in
                         let candidate = candidates[index]
                         let selected = model.selectedReferences[candidate["candidateId"].string] != nil
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 10) {
-                                Button { model.sheet = .candidate(candidate) } label: {
+                                Button { model.openGalleryCandidate(candidate) } label: {
                                     Group { if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity).frame(height: 170).background(Color.white)
                                 }.buttonStyle(.plain).help("查看详情")
                                 VStack(alignment: .leading, spacing: 10) {
@@ -188,7 +211,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                             .contextMenu { Button("复制精确引用") { copyText(object(["title": candidate["title"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]]).pretty) } }
                             CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
                             HStack {
-                                FavoriteButton(model: model, candidate: candidate)
+                                FavoriteButton(model: model, candidate: candidate, resultSetId: model.result["resultSetId"].string)
                                 Spacer()
                                 let status = model.referenceStates[candidate["candidateId"].string] ?? .null
                                 ReferenceStateIcons(status: status, candidate: candidate)
@@ -300,35 +323,56 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     }
 }
 
+func candidateMatchEvidence(_ candidate: JSON) -> String? {
+    let evidence = candidate["matchEvidence"]
+    switch evidence["kind"].string {
+    case "literal":
+        let labels = ["templateId": "标识", "title": "标题", "titleEn": "英文标题", "tags": "标签", "description": "说明",
+                      "scientificQuestion": "科学问题", "application": "应用场景", "dataProfile": "数据需求",
+                      "inputFiles": "输入文件", "codeFiles": "代码文件", "packages": "依赖包", "visualProfile": "视觉特征"]
+        guard let label = labels[evidence["field"].string], case let .string(excerpt) = evidence["text"],
+              !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "\(label)原文：\(excerpt)"
+    case "inferred":
+        guard case let .string(reason) = evidence["reason"], !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "推断：\(reason)"
+    default: return nil
+    }
+}
+
 @MainActor struct CandidateView: View {
     @ObservedObject var model: LibraryModel
-    let candidate: JSON
+    let detail: CandidateDetailPage
+    var candidate: JSON { detail.candidate }
+    @State private var referenceStatus: JSON = .null
     @State private var preview: JSON?
     @State private var bytes: Data?
     @State private var exactImage: NSImage?
     @State private var displayed = false
     @State private var destination = ""
     @State private var allowNetwork = true
+    private var localOnly: Bool { candidate["exactSelector"]["kind"].string == "local-published.v1" }
     private let showTechnical = true
     @State private var loadingExact = false
     var chips: [String] {
-        [candidate["sourceLabel"].string, candidate["assetKind"].string, candidate["language"].string, candidate["plotFamily"].string].filter { !$0.isEmpty }
+        let kind = ["plot_template": "绘图模板", "visual_reference": "图片参考"][candidate["assetKind"].string] ?? ""
+        return [candidate["sourceLabel"].string, kind, candidate["language"].string, candidate["plotFamily"].string].filter { !$0.isEmpty && $0 != "none" && $0 != "unknown" }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(candidate["title"].string).font(.title2).bold()
-                FavoriteButton(model: model, candidate: candidate)
+                FavoriteButton(model: model, candidate: candidate, resultSetId: detail.resultSetId)
                 Spacer()
-                ReferenceStateIcons(status: model.referenceStates[candidate["candidateId"].string] ?? .null, candidate: candidate)
+                ReferenceStateIcons(status: referenceStatus, candidate: candidate)
                 Button {
                     model.pendingCopyAfterCache = []
-                    model.sheet = .references([candidate], model.result["resultSetId"].string)
+                    model.sheet = .references([candidate], detail.resultSetId)
                 } label: { Image(systemName: "arrow.down.to.line") }.help("下载代码").accessibilityLabel("下载代码").disabled(model.busy || !candidate["materializable"].bool)
-                Button { model.perform { try await model.copyOrCache([candidate], resultSetId: model.result["resultSetId"].string) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
+                Button { model.perform { try await model.copyOrCache([candidate], resultSetId: detail.resultSetId) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
                 Button {
                     guard let preview = preview, let bytes = bytes, displayed else { return }
-                    model.perform { try await model.materialize(candidate, preview: preview, image: bytes, destination: destination, network: allowNetwork) }
+                    model.perform { try await model.materialize(candidate, presentation: detail.id, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
                 } label: { Image(systemName: "folder") }.help("保存到项目").accessibilityLabel("保存到项目").disabled(model.busy || !displayed || destination.isEmpty)
                 Button {
                     guard let image = exactImage, displayed else { return }
@@ -338,15 +382,24 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 } label: { Image(systemName: "photo") }.help("复制图片").accessibilityLabel("复制图片").disabled(!displayed)
                 Button { model.sheet = nil } label: { Image(systemName: "xmark") }.help("关闭").accessibilityLabel("关闭")
             }
-            CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
+            if detail.candidates.count > 1 {
+                HStack {
+                    Button("上一张") { if let page = detail.neighbor(-1) { model.sheet = .candidate(page) } }
+                        .disabled(detail.index == 0 || model.busy)
+                    Text("当前页 \(detail.index + 1) / \(detail.candidates.count)").foregroundStyle(.secondary)
+                    Button("下一张") { if let page = detail.neighbor(1) { model.sheet = .candidate(page) } }
+                        .disabled(detail.index == detail.candidates.count - 1 || model.busy)
+                }
+            }
+            CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": text(detail.resultSetId), "candidateId": candidate["candidateId"]]))
             HStack { TextField("保存到项目的目标父目录", text: $destination).textFieldStyle(.roundedBorder); Button("选择目录") { if let path = model.chooseDirectory() { destination = path } } }
-            Toggle("从 GitHub 下载该模板的固定版本（不会下载整个图库）", isOn: $allowNetwork).font(.callout)
+            if !localOnly { Toggle("如本机缺少参考包，允许下载这个固定版本", isOn: $allowNetwork).font(.callout) }
             HStack(alignment: .top, spacing: 18) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if loadingExact { ProgressView("正在加载精确图片…").frame(maxWidth: .infinity).padding(.vertical, 40) }
                         else if let image = exactImage { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 360).onAppear { displayed = true } }
-                        else if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300) }
+                        else if let image = model.thumbnail(candidate, from: detail.thumbnails) { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300) }
                         if !candidate["titleEn"].string.isEmpty { Text(candidate["titleEn"].string).foregroundStyle(.secondary).textSelection(.enabled) }
                         if !chips.isEmpty {
                             HStack(spacing: 8) {
@@ -354,6 +407,10 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                             }
                         }
                         Text(formatCatalogProse(candidate["description"].string)).textSelection(.enabled)
+                        if let evidence = candidateMatchEvidence(candidate) {
+                            Text("匹配依据").font(.headline)
+                            Text(verbatim: evidence).textSelection(.enabled)
+                        }
                         if !candidate["application"].string.isEmpty { Text("适用场景").font(.headline); Text(formatCatalogProse(candidate["application"].string)).textSelection(.enabled) }
                         if !candidate["dataProfile"].string.isEmpty { Text("数据特征").font(.headline); Text(formatCatalogProse(candidate["dataProfile"].string)).textSelection(.enabled) }
                         CandidateMetaSection(title: "代码文件", lines: jsonStrings(candidate["codeFiles"]), monospaced: true)
@@ -381,12 +438,17 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
             loadingExact = true
             displayed = false
             do {
-                let result = try await model.backend.exactPreview(["resultSetId": model.result["resultSetId"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
+                let result = try await model.backend.exactPreview(["resultSetId": text(detail.resultSetId), "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
+                guard !Task.isCancelled, model.sheet?.id == detail.id.uuidString else { return }
                 preview = result.0
                 bytes = result.1
                 exactImage = result.2
-                try await model.refreshReferenceStates()
-            } catch { model.error = friendlyNetworkError(error) }
+                let states = try await model.backend.request("reference-cache/status", object(["resultSetId": text(detail.resultSetId), "candidateIds": .array([candidate["candidateId"]])]))
+                guard !Task.isCancelled, model.sheet?.id == detail.id.uuidString else { return }
+                referenceStatus = states["items"].array.first(where: { $0["candidateId"] == candidate["candidateId"] }) ?? .null
+            } catch {
+                if !Task.isCancelled, model.sheet?.id == detail.id.uuidString { model.error = friendlyNetworkError(error) }
+            }
             loadingExact = false
         }
     }
@@ -395,16 +457,29 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
 @MainActor struct PlanView: View {
     @ObservedObject var model: LibraryModel
     let plan: PendingPlan
+    private var discardsDraft: Bool { plan.operation == "figure_library_apply_discard_working_revision" }
     var target: String { let value = plan.value["plan"]; return [value["target"], value["libraryDirectory"], value["workspaceDirectory"]].first(where: { !$0.string.isEmpty })?.string ?? "" }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(plan.title).font(.title2).bold()
+            if plan.operation == "figure_library_apply_publish_working_revision" {
+                Text("这个版本不可修改；以后仍可编辑草稿，另发新版。").foregroundStyle(.secondary)
+            }
+            if let templateID = plan.arguments["expectedTemplateId"]?.string, !templateID.isEmpty {
+                LabeledContent("模板", value: templateID).textSelection(.enabled)
+            }
             if !plan.value["plan"]["providerId"].string.isEmpty { LabeledContent("图库来源", value: plan.value["plan"]["providerId"].string).textSelection(.enabled) }
             if !plan.value["plan"]["manifestUrl"].string.isEmpty { LabeledContent("清单地址", value: plan.value["plan"]["manifestUrl"].string).textSelection(.enabled) }
             if !target.isEmpty { LabeledContent("目标目录", value: target).textSelection(.enabled) }
             Text(plan.value["envelope"]["summary"].string).foregroundStyle(.secondary).textSelection(.enabled)
             DisclosureGroup("完整计划与校验信息") { ScrollView { Text(plan.value.pretty).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 260) }
-            HStack { Button("取消") { model.sheet = nil }; Spacer(); Button("确认执行") { model.perform { try await model.apply(plan) } }.buttonStyle(.borderedProminent).disabled(model.busy) }
+            HStack {
+                Button("取消") { model.sheet = nil }.disabled(model.busy)
+                Spacer()
+                Button(model.busy ? "正在执行…" : (discardsDraft ? "确认丢弃草稿" : "确认执行"), role: discardsDraft ? .destructive : nil) {
+                    model.perform { try await model.apply(plan) }
+                }.buttonStyle(.borderedProminent).disabled(model.busy)
+            }
         }.padding(30).frame(width: 650)
     }
 }
@@ -418,7 +493,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     var body: some View {
         VStack {
             HStack {
-                Picker("显示方式", selection: $layout) { Text("Gallery").tag("gallery"); Text("List").tag("list") }.pickerStyle(.segmented).frame(width: 180)
+                Picker("显示方式", selection: $layout) { Text("卡片").tag("gallery"); Text("列表").tag("list") }.pickerStyle(.segmented).frame(width: 180)
                 Picker("自定义标签", selection: $model.libraryTagFilter) {
                     Text("全部自定义标签").tag("")
                     ForEach(model.allCustomTags, id: \.self) { Text($0).tag($0) }
@@ -426,7 +501,18 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 Spacer()
                 Button("创建参考图") { model.section = .add }
             }
-            if filteredLibrary.isEmpty { VStack(spacing: 16) { Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(.secondary); Text(model.libraryTagFilter.isEmpty ? "我的图库还没有资产" : "没有符合此自定义标签的图片").font(.title3); Button("创建参考图") { model.section = .add } }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if filteredLibrary.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(.secondary)
+                    if model.library.isEmpty {
+                        Text("我的图库还没有资产").font(.title3)
+                        Button("创建参考图") { model.section = .add }
+                    } else {
+                        Text("没有符合此自定义标签的图片").font(.title3)
+                        Button("清除标签筛选") { model.libraryTagFilter = "" }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             else if layout == "gallery" {
                 ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 240))], spacing: 18) {
                     ForEach(filteredLibrary.indices, id: \.self) { index in KnowledgeGalleryCard(model: model, value: filteredLibrary[index]) }
@@ -512,17 +598,50 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
     @State private var application = ""
     @State private var dataProfile = ""
     @State private var license = "仅供本地参考"
-    @State private var language = "R"
+    @State private var language = ""
+    @State private var suggestedTitle = false
     @State private var image: URL?
     @State private var code: URL?
     @State private var confirmed = false
     var body: some View {
         Form {
             SwiftUI.Section("图片与代码") {
-                TextField("名称", text: $title)
-                HStack { Text("参考图片"); Spacer(); Text(image?.lastPathComponent ?? "未选择").foregroundStyle(.secondary); Button("选择图片") { image = model.chooseFile(["png", "jpg", "jpeg", "webp"]) } }
-                HStack { Text("对应代码（可选）"); Spacer(); Text(code?.lastPathComponent ?? "未选择").foregroundStyle(.secondary); Button("选择代码") { code = model.chooseFile(["R", "r", "py", "txt"]) }; if code != nil { Button("移除") { code = nil } } }
-                Picker("代码语言", selection: $language) { Text("R").tag("R"); Text("Python").tag("Python") }
+                TextField("名称", text: Binding(get: { title }, set: { title = $0; suggestedTitle = false }))
+                HStack {
+                    Text("参考图片"); Spacer()
+                    Text(image?.lastPathComponent ?? "未选择").foregroundStyle(.secondary)
+                    Button("选择图片") {
+                        guard let picked = model.chooseFile(["png", "jpg", "jpeg", "webp"]) else { return }
+                        image = picked
+                        if suggestedTitle || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            title = picked.deletingPathExtension().lastPathComponent
+                            suggestedTitle = true
+                        }
+                        confirmed = false
+                    }
+                }
+                HStack {
+                    Text("对应代码（可选）"); Spacer()
+                    Text(code?.lastPathComponent ?? "未选择").foregroundStyle(.secondary)
+                    Button("选择代码") {
+                        guard let picked = model.chooseFile(["R", "r", "py", "txt"]) else { return }
+                        code = picked
+                        switch picked.pathExtension.lowercased() {
+                        case "r": language = "R"
+                        case "py": language = "Python"
+                        default: language = ""
+                        }
+                        confirmed = false
+                    }
+                    if code != nil {
+                        Button("移除代码") { code = nil; language = ""; confirmed = false }
+                    }
+                }
+                if code != nil {
+                    Picker("代码语言", selection: $language) {
+                        Text("未指定").tag(""); Text("R").tag("R"); Text("Python").tag("Python")
+                    }
+                }
                 TextField("许可与使用范围", text: $license)
             }
             SwiftUI.Section("说明") {
@@ -532,9 +651,9 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
             }
             SwiftUI.Section {
                 Toggle("确认这是一份完整的图片资产；附带代码由我提供，并确认与图片关联。执行与科学验证均记为未验证。", isOn: $confirmed)
-                Button("预览导入计划") { guard let image = image else { return }; model.perform { try await model.importAsset(title: title, description: description, application: application, dataProfile: dataProfile, license: license, language: language, image: image, code: code) } }.buttonStyle(.borderedProminent).disabled(model.busy || !confirmed || title.isEmpty || application.isEmpty || image == nil || license.isEmpty)
+                Button("预览导入计划") { guard confirmed, let image = image else { return }; model.perform { try await model.importAsset(title: title, description: description, application: application, dataProfile: dataProfile, license: license, language: language, image: image, code: code) } }.buttonStyle(.borderedProminent).disabled(model.busy || !confirmed || title.isEmpty || application.isEmpty || image == nil || license.isEmpty)
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).disabled(model.busy)
     }
 }
 
@@ -620,7 +739,7 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
             SwiftUI.Section {
                 Text("这里管理 FigureYa、Open Figure、社区图库和你添加的已签名图库。它们与「我的图库」分开；本机已发布的资产请到「我的图库」查看。").foregroundStyle(.secondary)
                 if model.providers.filter({ $0["providerId"].string != "org.scientificfigurelibrary.local" }).isEmpty {
-                    Text("绑定本机目录后可查看内置外部图库。").foregroundStyle(.secondary)
+                    Text("当前没有列出外部来源。请刷新状态；浏览内置图库不需要先绑定本机目录。").foregroundStyle(.secondary)
                 }
                 ForEach(model.providers.indices, id: \.self) { index in
                     if model.providers[index]["providerId"].string != "org.scientificfigurelibrary.local" {
@@ -692,6 +811,22 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
         let label = gallery["sourceLabel"].string.isEmpty ? prefetchingProviderId : gallery["sourceLabel"].string
         return prefetchConfirmText(label: label, gallery: gallery)
     }
+    private func bindingRow(_ title: String, draft: Binding<DirectoryBindingDraft>, kind: DirectoryBindingKind) -> some View {
+        VStack(alignment: .leading) {
+            if draft.wrappedValue.fixed {
+                LabeledContent(title, value: draft.wrappedValue.saved).textSelection(.enabled)
+            } else {
+                HStack {
+                    TextField(title, text: draft.path)
+                    Button("选择") { if let path = model.chooseDirectory() { draft.wrappedValue.path = path } }
+                    if draft.wrappedValue.canReview {
+                        Button("检查并确认") { model.perform { try await model.planBinding(kind) } }.disabled(model.busy)
+                    }
+                }
+            }
+            Text(draft.wrappedValue.explanation).font(.caption).foregroundStyle(.secondary)
+        }
+    }
     var body: some View {
         Form {
             SwiftUI.Section("客户端更新") {
@@ -707,10 +842,9 @@ func prefetchConfirmText(label: String, gallery: JSON) -> String {
                 }
             }
             SwiftUI.Section("本机目录") {
-                HStack { TextField("图库存储位置", text: $model.libraryDirectory); Button("选择") { if let value = model.chooseDirectory() { model.libraryDirectory = value } } }
-                HStack { TextField("本地工作区", text: $model.workspaceDirectory); Button("选择") { if let value = model.chooseDirectory() { model.workspaceDirectory = value } } }
-                Text("目录跨项目共享；更改绑定前会显示具体计划。").foregroundStyle(.secondary)
-                Button("检查并确认目录") { model.perform { try await model.bind() } }.disabled(model.busy || model.libraryDirectory.isEmpty || model.workspaceDirectory.isEmpty)
+                bindingRow("图库存储位置", draft: $model.libraryBinding, kind: .library)
+                bindingRow("本地工作区", draft: $model.workspaceBinding, kind: .workspace)
+                Text("两个位置独立设置。检查目录只生成计划，确认后才会保存。").foregroundStyle(.secondary)
             }
             SwiftUI.Section("系统代理") {
                 Text("访问 GitHub 清单和预览图时，可走本机回环 HTTP 代理（CONNECT）。目标仍是 GitHub 的 HTTPS 地址，下载后按 SHA-256 校验。默认关闭，以免 Clash fake-ip（如 198.18.x）被当成目标地址。").foregroundStyle(.secondary)

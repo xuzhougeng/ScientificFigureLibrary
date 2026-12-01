@@ -1,7 +1,6 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import { outcome as outcomeEnvelope, structuredConfirmationTerminal as response } from "./tool-outcome.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -10,6 +9,7 @@ import {
   type LibraryWriteLockRecoveryPlanV1,
 } from "./cross-runtime-lock.ts";
 import {
+  sameLibraryBindingPath,
   applyGlobalLibraryBinding,
   planGlobalLibraryBinding,
   type GlobalLibraryBindingPlanV1,
@@ -32,82 +32,6 @@ const PLAN_LIMIT = 64;
 export interface CurrentLibraryContext {
   snapshot: LibraryRuntimeSnapshot;
   versionedLibrary: VersionedTemplateLibrary;
-}
-
-export type ToolOutcome =
-  | "ok"
-  | "needs_user_input"
-  | "needs_user_confirmation"
-  | "applied"
-  | "replayed"
-  | "blocked"
-  | "not_found"
-  | "conflict"
-  | "failed";
-
-export type ToolNextAction =
-  | "none"
-  | "ask_user"
-  | "review_plan"
-  | "apply_confirmed_plan"
-  | "create_new_plan"
-  | "inspect_review"
-  | "preview_selected_candidate"
-  | "stop_other_writers"
-  | "rebind_library"
-  | "rebind_workspace";
-
-export interface ToolOutcomeEnvelope {
-  schema: "figure-library.tool-outcome.v1";
-  outcome: ToolOutcome;
-  terminal: true;
-  retrySameCall: false;
-  code: string;
-  summary: string;
-  nextAction: ToolNextAction;
-  missingConfirmations?: string[];
-}
-
-function outcomeEnvelope(
-  outcome: ToolOutcome,
-  code: string,
-  summary: string,
-  nextAction: ToolNextAction,
-  missingConfirmations?: string[],
-): ToolOutcomeEnvelope {
-  return {
-    schema: "figure-library.tool-outcome.v1",
-    outcome,
-    terminal: true,
-    retrySameCall: false,
-    code,
-    summary,
-    nextAction,
-    ...(missingConfirmations?.length ? { missingConfirmations } : {}),
-  };
-}
-
-function outcomeText(envelope: ToolOutcomeEnvelope, lines: string[] = []) {
-  return [
-    `OUTCOME: ${envelope.outcome}`,
-    "TERMINAL: true",
-    "RETRY_SAME_CALL: false",
-    `CODE: ${envelope.code}`,
-    `NEXT_ACTION: ${envelope.nextAction}`,
-    envelope.summary,
-    ...lines,
-  ].join("\n");
-}
-
-function response(
-  envelope: ToolOutcomeEnvelope,
-  detail: Record<string, unknown> = {},
-  lines: string[] = [],
-): CallToolResult {
-  return {
-    content: [{ type: "text", text: outcomeText(envelope, lines) }],
-    structuredContent: { envelope, ...detail },
-  };
 }
 
 function failure(prefix: string, error: unknown): CallToolResult {
@@ -144,14 +68,6 @@ function failure(prefix: string, error: unknown): CallToolResult {
     );
   }
   return response(outcomeEnvelope("failed", "operation_failed", `${prefix}: ${message}`, "none"));
-}
-
-function sameNativePath(left: string, right: string) {
-  const normalize = (value: string) => {
-    const resolved = path.resolve(value);
-    return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-  };
-  return normalize(left) === normalize(right);
 }
 
 const BindingPlanInput = z.object({
@@ -282,7 +198,7 @@ export function defineLibraryBindingOperations(options: {
         const bindingContext = runtime.bindingContext();
         if (
           bindingContext.environmentOverrideRoot &&
-          !sameNativePath(input.libraryDirectory, bindingContext.environmentOverrideRoot)
+          !sameLibraryBindingPath(input.libraryDirectory, bindingContext.environmentOverrideRoot)
         ) {
           return response(
             outcomeEnvelope(
@@ -351,14 +267,14 @@ export function defineLibraryBindingOperations(options: {
         const bindingContext = runtime.bindingContext();
         if (
           typeof plan.locatorPath !== "string" ||
-          !sameNativePath(plan.locatorPath, bindingContext.locatorPath)
+          !sameLibraryBindingPath(plan.locatorPath, bindingContext.locatorPath)
         ) {
           throw new Error("binding plan locatorPath does not match this runtime");
         }
         if (
           bindingContext.environmentOverrideRoot &&
           (typeof plan.libraryDirectory !== "string" ||
-            !sameNativePath(plan.libraryDirectory, bindingContext.environmentOverrideRoot))
+            !sameLibraryBindingPath(plan.libraryDirectory, bindingContext.environmentOverrideRoot))
         ) {
           throw new Error("binding blocked by FIGURE_LIBRARY_DIR environment override");
         }
@@ -594,7 +510,7 @@ export function defineLibraryBindingOperations(options: {
         if (!context.snapshot.libraryId) throw new Error("library_not_bound: stable libraryId missing");
         if (
           typeof plan.libraryRoot !== "string" ||
-          !sameNativePath(plan.libraryRoot, context.snapshot.root) ||
+          !sameLibraryBindingPath(plan.libraryRoot, context.snapshot.root) ||
           plan.libraryId !== context.snapshot.libraryId
         ) {
           throw new Error("write-lock recovery plan does not match the current global Library");
@@ -621,12 +537,4 @@ export function defineLibraryBindingOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerLibraryBindingTools(options: Omit<Parameters<typeof defineLibraryBindingOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineLibraryBindingOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

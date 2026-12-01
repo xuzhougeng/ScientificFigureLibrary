@@ -72,6 +72,43 @@ class CountingRegistry extends DefaultProviderRegistry {
   }
 }
 
+test("a fresh default gallery search finds a newly Published exact title ahead of chart-group matches", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-exact-title-"));
+  const libraryRoot = path.join(home, "library");
+  const keys = { FIGURE_LIBRARY_DIR: libraryRoot, APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home,
+    XDG_CACHE_HOME: home, XDG_DATA_HOME: home, SFL_WORKSPACE_LOCATOR_PATH: path.join(home, "workspace.json"),
+    SFL_DIAGNOSTICS_DIR: path.join(home, "diagnostics"), SFL_OPEN_FIGURE_AUTO_REFRESH: "0", SFL_MCP_UPDATE_NOTICES: "0" };
+  const original = Object.fromEntries(Object.keys(keys).map(k => [k, process.env[k]]));
+  Object.assign(process.env, keys);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(original)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    resetNetworkAccessForTests();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const service = await createLibraryService();
+  try {
+    const plan = record(data(await service.execute("figure_library_plan_bind_global", { libraryDirectory: libraryRoot, migrationMode: "none" })).plan);
+    await service.execute("figure_library_apply_bind_global", { planDigest: plan.planDigest, operationId: "lookup-bind" });
+    await ensureLibraryRootMarker(libraryRoot);
+    const query = "UX-示例点图";
+    const search = async (query: string, providerIds?: string[]) => data(await service.local.gallery({ query, limit: 1, providerIds }));
+    const before = await search(query);
+    assert.ok(Number(record(before.pagination).total) > 12, "real bundled dot-plot hits span multiple pages");
+    assert.notEqual(record((before.candidates as unknown[])[0]).providerId, LOCAL_LIBRARY_PROVIDER_ID);
+    await publish(new VersionedTemplateLibrary(libraryRoot), "lookup-fixture",
+      { ...candidate(1, query), titleEn: "UX", plotFamily: "", tags: [] }, "lookup");
+    const after = await search(query);
+    assert.equal(record(after.pagination).total, Number(record(before.pagination).total) + 1);
+    const first = record((after.candidates as unknown[])[0]);
+    assert.equal(first.templateId, "lookup-fixture");
+    assert.ok((first.reasons as string[]).includes("标题完全匹配"));
+    // Even a bilingual title below the tokenizer's ordinary minimum is a valid lookup.
+    assert.equal(record(((await search("ｕｘ")).candidates as unknown[])[0]).templateId, "lookup-fixture");
+    assert.equal(record(((await search("lookup-fixture")).candidates as unknown[])[0]).templateId, "lookup-fixture");
+    assert.notEqual(record(((await search(query, ["org.figureya.module"])).candidates as unknown[])[0]).providerId, LOCAL_LIBRARY_PROVIDER_ID);
+  } finally { await service.close(); }
+});
+
 test("reference status checks the result set once, independent of candidate count", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-gallery-latency-"));
   const overrides = {

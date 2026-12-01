@@ -1,5 +1,5 @@
+import { sha256 } from "./digests.ts";
 import { figureDescriptionMarkdown, markdownPlainText, resolveFigureDescription } from "./figure-description.ts";
-import { createHash } from "node:crypto";
 import { stringify as stringifyYaml } from "yaml";
 import { zipSync, unzipSync } from "fflate";
 import { encode as encodeJpeg } from "jpeg-js";
@@ -54,10 +54,6 @@ export interface OpenFigureModuleBuild {
   files: OpenFigureModuleFile[];
   excludedLogicalPaths: string[];
   searchQuery: string;
-}
-
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function utf8(value: string) {

@@ -1,4 +1,4 @@
-import type { Candidate } from "../view.ts";
+import type { Candidate } from "../search-result.ts";
 import type { ReferenceCacheStatus } from "../../src/local/reference-cache.ts";
 
 export type ReferenceCopyCandidate = Pick<Candidate, "candidateId" | "title" | "materializable" | "codeStatus">;

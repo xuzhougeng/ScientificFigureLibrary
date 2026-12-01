@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson } from "./canonical-json.ts";
-import { defaultLibraryLocatorPath } from "./library-runtime.ts";
+import { userStatePaths, type UserStatePathOptions } from "./user-state-paths.ts";
 
 export const WORKSPACE_LOCATOR_SCHEMA = "figure-library.workspace-locator.v1" as const;
 export const WORKSPACE_BINDING_PLAN_SCHEMA = "figure-library.workspace-binding-plan.v1" as const;
@@ -72,10 +73,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function sha256(value: string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -84,28 +81,8 @@ async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
 }
 
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
-}
-
-export function defaultWorkspaceLocatorPath(options: {
-  platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
-  homedir?: string;
-} = {}) {
-  return path.join(
-    path.dirname(
-      defaultLibraryLocatorPath({
-        platform: options.platform,
-        env: options.env,
-        homedir: options.homedir,
-      }),
-    ),
-    "workspace-locator.json",
-  );
+export function defaultWorkspaceLocatorPath(options: UserStatePathOptions = {}) {
+  return userStatePaths(options).config("workspace-locator.json");
 }
 
 function validateWorkspaceLocator(value: unknown): WorkspaceLocatorV1 {
@@ -127,7 +104,7 @@ function validateWorkspaceLocator(value: unknown): WorkspaceLocatorV1 {
 async function readWorkspaceLocator(locatorPath: string) {
   try {
     const value = validateWorkspaceLocator(await readJson(locatorPath));
-    return { value, digest: sha256(canonicalJson(value)) };
+    return { value, digest: canonicalJsonSha256(value) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -328,7 +305,7 @@ export async function planGlobalWorkspaceBinding(options: {
   };
   return {
     ...withoutDigest,
-    planDigest: sha256(canonicalJson(withoutDigest)),
+    planDigest: canonicalJsonSha256(withoutDigest),
   };
 }
 
@@ -341,7 +318,7 @@ function validateWorkspaceBindingPlan(plan: WorkspaceBindingPlanV1) {
     !path.isAbsolute(plan.locatorPath) ||
     !path.isAbsolute(plan.workspaceDirectory) ||
     !HASH.test(planDigest) ||
-    sha256(canonicalJson(withoutDigest)) !== planDigest
+    canonicalJsonSha256(withoutDigest) !== planDigest
   ) {
     throw new Error("invalid Local workspace binding plan");
   }

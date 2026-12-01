@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createClientUpdateChecker, isNewerStableVersion, RELEASES_URL } from "../src/local/updates.ts";
+// A simulated upgrade must not depend on the version of the checkout running the test.
+const installedVersion = "0.9.0";
 const release = (tag = "v0.10.0", extra = {}) => Response.json({ tag_name: tag, draft: false, prerelease: false, ...extra });
 
 test("stable precedence compares numeric components, prereleases and build metadata", () => {
@@ -15,7 +17,7 @@ test("stable precedence compares numeric components, prereleases and build metad
 });
 
 test("official endpoint and safe release links; equal or newer installations need no update", async () => {
-  const check = createClientUpdateChecker({ currentVersion: "0.9.0", fetch: async (url, init) => {
+  const check = createClientUpdateChecker({ currentVersion: installedVersion, fetch: async (url, init) => {
     assert.equal(url, "https://api.github.com/repos/xuzhougeng/ScientificFigureLibrary/releases/latest");
     assert.equal(init?.redirect, "error");
     assert.ok(init?.signal);
@@ -31,7 +33,7 @@ test("official endpoint and safe release links; equal or newer installations nee
 test("cache, forced refresh, expiry and concurrent request deduplication", async () => {
   let calls = 0, now = 0;
   let resolve!: (value: Response) => void;
-  const check = createClientUpdateChecker({ now: () => now, fetch: async () => {
+  const check = createClientUpdateChecker({ currentVersion: installedVersion, now: () => now, fetch: async () => {
     if (++calls === 1) return new Promise<Response>(done => { resolve = done; });
     return release();
   } });
@@ -54,7 +56,7 @@ test("HTTP, offline and malformed-release failures are cached briefly and can be
     async () => { throw new Error("offline"); },
   ]) {
     let calls = 0, now = 0;
-    const check = createClientUpdateChecker({ now: () => now, fetch: async () => { calls++; return fetch(); } });
+    const check = createClientUpdateChecker({ currentVersion: installedVersion, now: () => now, fetch: async () => { calls++; return fetch(); } });
     const result = await check();
     assert.equal(result.status, "error");
     assert.ok(result.status === "error" && result.message);
@@ -63,7 +65,7 @@ test("HTTP, offline and malformed-release failures are cached briefly and can be
     await check(); assert.equal(calls, 2);
   }
   let offline = true;
-  const retry = createClientUpdateChecker({ fetch: async () => { if (offline) throw new Error("offline"); return release(); } });
+  const retry = createClientUpdateChecker({ currentVersion: installedVersion, fetch: async () => { if (offline) throw new Error("offline"); return release(); } });
   assert.equal((await retry()).status, "error");
   offline = false;
   assert.equal((await retry(true)).status, "available");
@@ -73,7 +75,7 @@ test("timeout bounds network wait and body parsing, aborts the request, and perm
   for (const stallBody of [false, true]) {
     let signal: AbortSignal | null | undefined;
     let calls = 0;
-    const check = createClientUpdateChecker({ timeoutMs: 10, fetch: async (_url, init) => {
+    const check = createClientUpdateChecker({ currentVersion: installedVersion, timeoutMs: 10, fetch: async (_url, init) => {
       signal = init?.signal;
       if (++calls > 1) return release();
       if (stallBody) return new Response(new ReadableStream({ start() {} }));

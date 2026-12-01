@@ -1,5 +1,12 @@
+import {
+  VALIDATION_STATE_SCHEMA, PLOT_EXECUTION_SCOPES, UPSTREAM_WORKFLOW_STATUSES,
+  SCIENTIFIC_VALIDATION_STATUSES, SCIENTIFIC_DECISION_SOURCES, isPlotExecutionStatus,
+  legacyValidationState, type PlotExecutionStatus, type ValidationStateV1,
+} from "./validation-state.ts";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { atomicWriteJson } from "./atomic-file.ts";
 import { runtimePath, assertUniqueRuntimePaths, inspectRuntimeReads, assertRuntimeReads } from "./runtime-closure.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -28,7 +35,6 @@ import {
 
 export const TEMPLATE_SERIES_SCHEMA = "figure-library.template-series.v1" as const;
 export const TEMPLATE_CONTENT_SCHEMA = "figure-library.template-content.v1" as const;
-export const VALIDATION_STATE_SCHEMA = "figure-library.validation-state.v1" as const;
 export const REVIEW_SNAPSHOT_SCHEMA = "figure-library.review-snapshot.v1" as const;
 export const TEMPLATE_RELEASE_SCHEMA = "figure-library.template-release.v1" as const;
 export const LIFECYCLE_PLAN_SCHEMA = "figure-library.lifecycle-plan.v1" as const;
@@ -54,26 +60,6 @@ type JsonPrimitive = null | boolean | number | string;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 export type VersionedAssetKind = "plot_template" | "visual_reference";
 export type VersionedCodeStatus = "none" | "scaffold" | "reviewed";
-export type ExecutionStatus = "not_run" | "passed" | "failed";
-export type PlotExecutionScope =
-  | "synthetic_data"
-  | "example_data"
-  | "real_data"
-  | "unknown";
-export type UpstreamWorkflowStatus =
-  | "unknown"
-  | "not_run"
-  | "partial"
-  | "passed"
-  | "failed"
-  | "not_applicable";
-export type ScientificValidationStatus =
-  | "not_assessed"
-  | "limited"
-  | "validated"
-  | "rejected"
-  | "not_applicable";
-export type ScientificValidationDecisionSource = "user" | "external_review";
 export type RevisionAssetRole = "visual" | "code" | "reference" | "evidence";
 export type VisualAssetRole = "source_reference" | "rendered_output";
 export type FigureCodeRelationship =
@@ -127,37 +113,6 @@ export interface CanonicalImplementationSelection {
   assetPath: string;
   selectedBy: "user";
 }
-
-export interface PlotExecutionValidationV1 {
-  status: ExecutionStatus;
-  scope: PlotExecutionScope;
-  evidenceAssetPaths?: string[];
-}
-
-export interface UpstreamWorkflowValidationV1 {
-  status: UpstreamWorkflowStatus;
-  scope?: string;
-  evidenceAssetPaths?: string[];
-}
-
-export interface ScientificValidationV1 {
-  status: ScientificValidationStatus;
-  decisionSource?: ScientificValidationDecisionSource;
-  assessmentAssetPath?: string;
-}
-
-export interface ValidationStateV1 {
-  schema: typeof VALIDATION_STATE_SCHEMA;
-  plotExecution: PlotExecutionValidationV1;
-  upstreamWorkflow: UpstreamWorkflowValidationV1;
-  scientificValidation: ScientificValidationV1;
-}
-
-/**
- * Lifecycle adapters resolve public asset IDs to canonical logical paths before
- * passing this structure to the versioned-library core.
- */
-export type ValidationStateInputV1 = ValidationStateV1;
 
 export interface PrimaryPreviewOverride {
   confirmedBy: "user";
@@ -236,8 +191,8 @@ export interface VersionedTemplateCandidate {
   language?: string;
   plotFamily?: string;
   codeStatus: VersionedCodeStatus;
-  executionStatus?: ExecutionStatus;
-  validationState?: ValidationStateInputV1;
+  executionStatus?: PlotExecutionStatus;
+  validationState?: ValidationStateV1;
   primaryPreview?: string;
   primaryPreviewOverride?: PrimaryPreviewOverride;
   canonicalImplementation?: CanonicalImplementationSelection;
@@ -334,7 +289,7 @@ export interface TemplateContentV1 {
   language: string;
   plotFamily: string;
   codeStatus: VersionedCodeStatus;
-  executionStatus: ExecutionStatus;
+  executionStatus: PlotExecutionStatus;
   validationState?: ValidationStateV1;
   primaryPreview?: string;
   canonicalPreviewDecision?: CanonicalPreviewDecision;
@@ -614,10 +569,6 @@ export interface TemplateHistory {
   releases: TemplateReleaseV1[];
 }
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function jsonClone<T extends JsonValue>(value: T): T {
   return canonicalJsonClone(value);
 }
@@ -664,33 +615,26 @@ export function validateRevisionAssetPath(value: string) {
   return segments.join("/");
 }
 
-export function legacyValidationStateFromExecutionStatus(
-  executionStatus: ExecutionStatus,
+function legacyStoredValidationState(
+  executionStatus: PlotExecutionStatus,
   evidenceAssetPaths: string[] = [],
 ): ValidationStateV1 {
-  if (!(["not_run", "passed", "failed"] as const).includes(executionStatus)) {
+  if (!isPlotExecutionStatus(executionStatus)) {
     throw new Error("invalid legacy executionStatus");
   }
   const normalizedEvidence = [...new Set(evidenceAssetPaths.map(validateRevisionAssetPath))].sort(
     compareCanonicalStrings,
   );
-  return {
-    schema: VALIDATION_STATE_SCHEMA,
-    plotExecution: {
-      status: executionStatus,
-      scope: "unknown",
-      ...(normalizedEvidence.length ? { evidenceAssetPaths: normalizedEvidence } : {}),
-    },
-    upstreamWorkflow: { status: "unknown" },
-    scientificValidation: { status: "not_assessed" },
-  };
+  const state = legacyValidationState(executionStatus);
+  if (normalizedEvidence.length) state.plotExecution.evidenceAssetPaths = normalizedEvidence;
+  return state;
 }
 
 export function effectiveValidationState(
   content: Pick<TemplateContentV1, "executionStatus" | "validationState" | "assets">,
 ): ValidationStateV1 {
   if (content.validationState) return canonicalJsonClone(content.validationState);
-  return legacyValidationStateFromExecutionStatus(
+  return legacyStoredValidationState(
     content.executionStatus,
     content.assets
       .filter((asset) => asset.role === "evidence")
@@ -713,15 +657,15 @@ function withoutDigest<T extends object, K extends keyof T>(value: T, field: K):
 }
 
 function digestContent(content: Omit<TemplateContentV1, "contentDigest"> | TemplateContentV1) {
-  return sha256(canonicalJson(withoutDigest(content as TemplateContentV1, "contentDigest")));
+  return canonicalJsonSha256(withoutDigest(content as TemplateContentV1, "contentDigest"));
 }
 
 function digestReview(review: Omit<ReviewSnapshotV1, "reviewDigest"> | ReviewSnapshotV1) {
-  return sha256(canonicalJson(withoutDigest(review as ReviewSnapshotV1, "reviewDigest")));
+  return canonicalJsonSha256(withoutDigest(review as ReviewSnapshotV1, "reviewDigest"));
 }
 
 function digestRelease(release: Omit<TemplateReleaseV1, "releaseDigest"> | TemplateReleaseV1) {
-  return sha256(canonicalJson(withoutDigest(release as TemplateReleaseV1, "releaseDigest")));
+  return canonicalJsonSha256(withoutDigest(release as TemplateReleaseV1, "releaseDigest"));
 }
 
 function digestOperationIntent(
@@ -729,19 +673,15 @@ function digestOperationIntent(
     | Omit<LifecycleOperationIntentV1, "intentDigest">
     | LifecycleOperationIntentV1,
 ) {
-  return sha256(
-    canonicalJson(
-      withoutDigest(intent as LifecycleOperationIntentV1, "intentDigest"),
-    ),
-  );
+  return canonicalJsonSha256(withoutDigest(intent as LifecycleOperationIntentV1, "intentDigest"));
 }
 
 export function templateSeriesDigest(series: TemplateSeriesV1) {
-  return sha256(canonicalJson(series));
+  return canonicalJsonSha256(series);
 }
 
 function issueId(prefix: string, issue: { code: string; message: string; path?: string }) {
-  return `${prefix}-${sha256(canonicalJson(issue)).slice(0, 16)}`;
+  return `${prefix}-${canonicalJsonSha256(issue).slice(0, 16)}`;
 }
 
 function uniqueStrings(values: string[] | undefined, label: string) {
@@ -1003,37 +943,31 @@ function assertCanonicalAssetPath(
 
 
 function normalizeValidationState(
-  value: ValidationStateInputV1 | undefined,
-  fallbackStatus: ExecutionStatus,
+  value: ValidationStateV1 | undefined,
+  fallbackStatus: PlotExecutionStatus,
   fallbackEvidenceAssetPaths: string[],
 ): ValidationStateV1 {
   if (value === undefined) {
-    return legacyValidationStateFromExecutionStatus(fallbackStatus, fallbackEvidenceAssetPaths);
+    return legacyStoredValidationState(fallbackStatus, fallbackEvidenceAssetPaths);
   }
   if (!isRecord(value) || value.schema !== VALIDATION_STATE_SCHEMA) {
     throw new Error("invalid validation state schema");
   }
   if (!isRecord(value.plotExecution)) throw new Error("invalid plotExecution validation state");
-  if (!(["not_run", "passed", "failed"] as const).includes(value.plotExecution.status as ExecutionStatus)) {
+  if (!isPlotExecutionStatus(value.plotExecution.status)) {
     throw new Error("invalid plotExecution status");
   }
-  if (!(["synthetic_data", "example_data", "real_data", "unknown"] as const).includes(
-    value.plotExecution.scope as PlotExecutionScope,
-  )) {
+  if (!PLOT_EXECUTION_SCOPES.includes(value.plotExecution.scope)) {
     throw new Error("invalid plotExecution scope");
   }
   if (!isRecord(value.upstreamWorkflow)) throw new Error("invalid upstreamWorkflow validation state");
-  if (!(["unknown", "not_run", "partial", "passed", "failed", "not_applicable"] as const).includes(
-    value.upstreamWorkflow.status as UpstreamWorkflowStatus,
-  )) {
+  if (!UPSTREAM_WORKFLOW_STATUSES.includes(value.upstreamWorkflow.status)) {
     throw new Error("invalid upstreamWorkflow status");
   }
   if (!isRecord(value.scientificValidation)) {
     throw new Error("invalid scientificValidation state");
   }
-  if (!(["not_assessed", "limited", "validated", "rejected", "not_applicable"] as const).includes(
-    value.scientificValidation.status as ScientificValidationStatus,
-  )) {
+  if (!SCIENTIFIC_VALIDATION_STATUSES.includes(value.scientificValidation.status)) {
     throw new Error("invalid scientificValidation status");
   }
   const normalizePaths = (paths: unknown, label: string) => {
@@ -1061,8 +995,7 @@ function normalizeValidationState(
   const decisionSource = value.scientificValidation.decisionSource;
   if (
     decisionSource !== undefined &&
-    decisionSource !== "user" &&
-    decisionSource !== "external_review"
+    !SCIENTIFIC_DECISION_SOURCES.some(source => source === decisionSource)
   ) {
     throw new Error("invalid scientificValidation decisionSource");
   }
@@ -1073,17 +1006,17 @@ function normalizeValidationState(
   return {
     schema: VALIDATION_STATE_SCHEMA,
     plotExecution: {
-      status: value.plotExecution.status as ExecutionStatus,
-      scope: value.plotExecution.scope as PlotExecutionScope,
+      status: value.plotExecution.status,
+      scope: value.plotExecution.scope,
       ...(plotEvidence.length ? { evidenceAssetPaths: plotEvidence } : {}),
     },
     upstreamWorkflow: {
-      status: value.upstreamWorkflow.status as UpstreamWorkflowStatus,
+      status: value.upstreamWorkflow.status,
       ...(upstreamScope ? { scope: upstreamScope } : {}),
       ...(upstreamEvidence.length ? { evidenceAssetPaths: upstreamEvidence } : {}),
     },
     scientificValidation: {
-      status: value.scientificValidation.status as ScientificValidationStatus,
+      status: value.scientificValidation.status,
       ...(decisionSource ? { decisionSource } : {}),
       ...(assessmentAssetPath
         ? { assessmentAssetPath: validateRevisionAssetPath(assessmentAssetPath) }
@@ -1215,7 +1148,7 @@ async function prepareCandidate(options: {
   if (!["none", "scaffold", "reviewed"].includes(candidate.codeStatus)) {
     throw new Error("invalid candidate codeStatus");
   }
-  if (candidate.executionStatus && !["not_run", "passed", "failed"].includes(candidate.executionStatus)) {
+  if (candidate.executionStatus && !isPlotExecutionStatus(candidate.executionStatus)) {
     throw new Error("invalid candidate executionStatus");
   }
   if (!Array.isArray(candidate.assets) || !candidate.assets.length) {
@@ -1295,10 +1228,8 @@ async function prepareCandidate(options: {
   const candidateValidationStatus =
     isRecord(candidate.validationState) &&
     isRecord(candidate.validationState.plotExecution) &&
-    (["not_run", "passed", "failed"] as const).includes(
-      candidate.validationState.plotExecution.status as ExecutionStatus,
-    )
-      ? (candidate.validationState.plotExecution.status as ExecutionStatus)
+    isPlotExecutionStatus(candidate.validationState.plotExecution.status)
+      ? candidate.validationState.plotExecution.status
       : undefined;
   const fallbackExecutionStatus =
     candidate.executionStatus ?? candidateValidationStatus ?? "not_run";
@@ -1752,7 +1683,7 @@ function planDigest(plan: Omit<LifecyclePlan, "planDigest"> | LifecyclePlan) {
       })),
     };
   }
-  return sha256(canonicalJson(value));
+  return canonicalJsonSha256(value);
 }
 
 function publicKindAllowsAction(kind: PublicLifecyclePlanKind, action: LifecyclePlanAction) {
@@ -1799,13 +1730,6 @@ async function exists(file: string) {
 
 async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
-}
-
-async function atomicWriteJson(file: string, value: unknown) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-  await fs.rename(temporary, file);
 }
 
 async function immutableWriteJson(file: string, value: unknown) {
@@ -1857,7 +1781,7 @@ export interface PublishedVersionedTemplateCandidate {
   language: string;
   plotFamily: string;
   codeStatus: VersionedCodeStatus;
-  executionStatus: ExecutionStatus;
+  executionStatus: PlotExecutionStatus;
   validationState: ValidationStateV1;
   primaryPreview?: string;
   canonicalPreviewDecision?: CanonicalPreviewDecision;
@@ -2149,7 +2073,7 @@ function validateContentValue(
   if (value.codeStatus !== "none" && value.codeStatus !== "scaffold" && value.codeStatus !== "reviewed") {
     throw new Error("invalid content codeStatus");
   }
-  if (value.executionStatus !== "not_run" && value.executionStatus !== "passed" && value.executionStatus !== "failed") {
+  if (!isPlotExecutionStatus(value.executionStatus)) {
     throw new Error("invalid content executionStatus");
   }
   assertHash(value.contentDigest, "content digest");
@@ -2172,8 +2096,8 @@ function validateContentValue(
   let validationState: ValidationStateV1 | undefined;
   if (value.validationState !== undefined) {
     validationState = normalizeValidationState(
-      value.validationState as unknown as ValidationStateInputV1,
-      value.executionStatus as ExecutionStatus,
+      value.validationState as unknown as ValidationStateV1,
+      value.executionStatus,
       [],
     );
     if (canonicalJson(validationState) !== canonicalJson(value.validationState)) {
@@ -3344,7 +3268,7 @@ export class VersionedTemplateLibrary {
       ...(options.planDigest ? { hostPlanDigest: options.planDigest } : {}),
       createdAt: nowIso(),
     };
-    return { ...withoutDigest, planDigest: sha256(canonicalJson(withoutDigest)) };
+    return { ...withoutDigest, planDigest: canonicalJsonSha256(withoutDigest) };
   }
 
   private validateMaterializationPlan(plan: RevisionMaterializationPlanV1) {
@@ -3360,7 +3284,7 @@ export class VersionedTemplateLibrary {
     assertHash(plan.releaseDigest, "releaseDigest");
     assertHash(digest, "materialization planDigest");
     if (
-      sha256(canonicalJson(withoutDigest)) !== digest ||
+      canonicalJsonSha256(withoutDigest) !== digest ||
       !path.isAbsolute(plan.destination) ||
       plan.targetName !== plan.templateId ||
       plan.expectedTargetAbsent !== true ||
@@ -3489,7 +3413,7 @@ export class VersionedTemplateLibrary {
         revisionId: plan.revisionId,
         contentDigest: plan.contentDigest,
         releaseId: plan.releaseId,
-        fileInventoryDigest: sha256(canonicalJson(plan.fileInventory)),
+        fileInventoryDigest: canonicalJsonSha256(plan.fileInventory),
         appliedAt: nowIso(),
       };
       if (!prior) await immutableWriteJson(receiptFile, receipt);
@@ -4077,15 +4001,15 @@ export class VersionedTemplateLibrary {
   private importReceiptForContent(content: TemplateContentV1, committedAt: string) {
     const binding = content.intakeBinding;
     if (!binding) return undefined;
-    const sourceManifestDigest = sha256(canonicalJson(binding.sourceManifest));
-    const receiptId = `import-receipt-${sha256(canonicalJson({
+    const sourceManifestDigest = canonicalJsonSha256(binding.sourceManifest);
+    const receiptId = `import-receipt-${canonicalJsonSha256({
       adapterId: binding.adapterId,
       importId: binding.importId,
       templateId: content.templateId,
       revisionId: content.revisionId,
       contentDigest: content.contentDigest,
       sourceManifestDigest,
-    })).slice(0, 24)}`;
+    }).slice(0, 24)}`;
     const receipt: ImportReceiptV1 = {
       schema: IMPORT_RECEIPT_SCHEMA,
       receiptId,
@@ -4126,7 +4050,7 @@ export class VersionedTemplateLibrary {
 
   private async writeImportReceipt(receipt: ImportReceiptV1, sourceManifest: JsonValue) {
     const directory = this.importReceiptDirectory(receipt);
-    if (sha256(canonicalJson(sourceManifest)) !== receipt.sourceManifestDigest) {
+    if (canonicalJsonSha256(sourceManifest) !== receipt.sourceManifestDigest) {
       throw new Error("import source manifest digest mismatch");
     }
     await immutableWriteJson(path.join(directory, "source-manifest.json"), sourceManifest);
@@ -4202,7 +4126,7 @@ export class VersionedTemplateLibrary {
         path.basename(root.importRoot) !== receipt.importId ||
         path.basename(path.dirname(root.importRoot)) !== receipt.adapterId ||
         (!root.legacy && path.basename(root.directory) !== receipt.receiptId) ||
-        sha256(canonicalJson(sourceManifest)) !== receipt.sourceManifestDigest
+        canonicalJsonSha256(sourceManifest) !== receipt.sourceManifestDigest
       ) {
         throw new Error(`import receipt path or source manifest mismatch: ${receipt.receiptId}`);
       }

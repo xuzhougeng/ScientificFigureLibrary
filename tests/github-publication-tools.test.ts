@@ -1,12 +1,11 @@
+import type { GhCommandResult, GhRunner } from "../src/github-client.ts";
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { canonicalJson } from "../src/canonical-json.ts";
 import {
   CENTRAL_ARCHIVE_REPOSITORY,
@@ -14,9 +13,7 @@ import {
   CENTRAL_PUBLIC_PROVIDER_ID,
   // personal repo is reported by auth status
   GitHubPublicationService,
-  registerGitHubPublicationTools,
-  type GhCommandResult,
-  type GhRunner,
+  defineGitHubPublicationOperations,
 } from "../src/github-publication-tools.ts";
 import { PERSONAL_MODULE_REPOSITORY } from "../src/module-catalog.ts";
 
@@ -1282,12 +1279,7 @@ test("Apply rejects base races, non-single-parent recovery commits, closed-unmer
 test("MCP registration exposes exactly the four GitHub contracts without using a real gh process", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-github-mcp-"));
   const runner = new MockGhRunner();
-  const server = new McpServer({ name: "github-publication-test", version: "0.6.0" });
-  registerGitHubPublicationTools({ server, ghRunner: runner, receiptDirectory: path.join(root, "receipts") });
-  const client = new Client({ name: "github-publication-client", version: "0.6.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineGitHubPublicationOperations({ operations, ghRunner: runner, receiptDirectory: path.join(root, "receipts") }));
   try {
     const listed = await client.listTools();
     const names = listed.tools.map((item) => item.name).sort();

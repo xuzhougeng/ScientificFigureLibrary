@@ -87,3 +87,5 @@ main 推送和合并队列检查不会因此额外打包。四个测试矩阵全
 缺 notes、缺 Wisp feed、SHA-256 对不上、或目录里多出/缺少文件时，发布作业失败，不会把不完整的资源标成正式版。已有同名 Release 时覆盖资源和说明，便于重跑。说明正文由脚本生成下载表和来源信息，changelog 仍来自人工撰写的 notes，避免只列出本地客户端。
 
 本地 `npm run package:*` 仍只写入 `release/`，不会上传。重新发布已有标签可在 Actions 里手动运行 **GitHub Release** 并填写该标签。打包 smoke 不能代替真实宿主或桌面端验收。
+
+macOS 质量 CI 同时使用 macOS 13 部署目标对原生 SwiftUI 客户端做类型检查。此步骤能在合并前发现 Swift 类型/可用性错误，不替代发行工作流在实际架构构建 DMG 和运行原生 smoke。

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "./digests.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
@@ -106,10 +106,6 @@ interface PreparedMetadata {
   reviewStatus: ReviewStatus;
   codeStatus: CodeStatus;
   provenance?: TemplateProvenance;
-}
-
-function sha256(bytes: Uint8Array | string) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function text(value: unknown, fallback = "") {
@@ -386,9 +382,7 @@ export async function prepareDirectImport(input: UserTemplateImport): Promise<Pr
       input.codeStatus ||
       input.provenance,
   );
-  const identity = sha256(
-    JSON.stringify(advancedIdentity ? { ...legacyMetadata, ...metadata } : legacyMetadata),
-  ).slice(0, 10);
+  const identity = sha256(JSON.stringify(advancedIdentity ? { ...legacyMetadata, ...metadata } : legacyMetadata)).slice(0, 10);
   const hash = contentHash(metadata, preview, code, []);
   const fingerprints = assetFingerprints(
     preview?.stored,

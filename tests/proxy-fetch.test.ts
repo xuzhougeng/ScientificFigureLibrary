@@ -7,7 +7,8 @@ import tls from "node:tls";
 import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
-import { resetNetworkAccessForTests, setNetworkAccessForTests, testNetworkAccess } from "../src/network-access.ts";
+import { resetNetworkAccessForTests, setNetworkAccessForTests } from "../src/network-access.ts";
+import { testNetworkAccess } from "../src/network-probe.ts";
 import { fetchWithOptionalProxy } from "../src/proxy-fetch.ts";
 
 async function within<T>(promise: Promise<T>, milliseconds = 2_000): Promise<T> {

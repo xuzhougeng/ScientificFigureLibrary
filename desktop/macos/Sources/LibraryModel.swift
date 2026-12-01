@@ -38,10 +38,64 @@ struct PendingPlan: Identifiable {
     let arguments: [String: JSON]
     var after: (() async throws -> Void)? = nil
 }
-enum Sheet: Identifiable {
-    case candidate(JSON), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
-    var id: String { switch self { case .candidate(let v): return "candidate-" + v["candidateId"].string; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
+
+// A detail owns its result scope. An exact favorite is a separate server result,
+// not a replacement for the gallery's query, checked rows or cached pages.
+struct CandidateDetailPage: Identifiable {
+    private(set) var id = UUID()
+    let resultSetId: String
+    let candidates: [JSON]
+    let thumbnails: JSON
+    private(set) var index: Int
+    var candidate: JSON { candidates[index] }
+
+    init?(result: JSON, thumbnails: JSON, candidateId: JSON) {
+        let rows = result["candidates"].array
+        guard !result["resultSetId"].string.isEmpty, !candidateId.string.isEmpty,
+              let start = rows.firstIndex(where: { $0["candidateId"] == candidateId }) else { return nil }
+        self.resultSetId = result["resultSetId"].string
+        self.candidates = rows
+        self.thumbnails = thumbnails
+        self.index = start
+    }
+    func neighbor(_ offset: Int) -> Self? {
+        let target = index + offset
+        guard candidates.indices.contains(target), target != index else { return nil }
+        var next = self
+        next.index = target
+        next.id = UUID()
+        return next
+    }
 }
+enum Sheet: Identifiable {
+    case candidate(CandidateDetailPage), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
+    var id: String { switch self { case .candidate(let page): return page.id.uuidString; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
+}
+
+// Draft input is not the saved binding. In particular a status refresh must not erase an edit.
+struct DirectoryBindingDraft {
+    var path = ""
+    private(set) var saved = ""
+    private(set) var bound: Bool?
+    private(set) var fixed = false
+    init() {}
+    mutating func receive(path next: String, bound nextBound: JSON, source: String) {
+        if path == saved { path = next }
+        saved = next
+        if case let .bool(value) = nextBound { bound = value } else { bound = nil }
+        fixed = ["argument", "FIGURE_LIBRARY_DIR", "FIGURE_WORKSPACE_DIR"].contains(source)
+    }
+    var canReview: Bool {
+        bound != nil && !fixed && !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (path != saved || bound == false)
+    }
+    var explanation: String {
+        if fixed { return bound == false ? "启动配置指定的目录不可用，请检查位置。" : "位置由启动配置指定。" }
+        if bound == nil { return "尚未取得目录状态。" }
+        if bound == true { return "已设置。" }
+        return saved.isEmpty ? "尚未设置。" : "之前保存的目录不可用，请检查位置。"
+    }
+}
+enum DirectoryBindingKind: Equatable { case library, workspace }
 
 @MainActor final class LibraryModel: ObservableObject {
     let backend = Backend()
@@ -91,9 +145,8 @@ enum Sheet: Identifiable {
     var pendingCopyAfterCache: [JSON] = []
     @Published var favorites: [JSON] = []
     @Published var library: [JSON] = []
-    @Published var libraryDirectory = ""
-    @Published var workspaceDirectory = ""
-    @Published var setupRequired = true
+    @Published var libraryBinding = DirectoryBindingDraft()
+    @Published var workspaceBinding = DirectoryBindingDraft()
     @Published var connectionConfiguration = ""
     @Published var integrations: JSON = .null
     @Published var previewCache: JSON = .null
@@ -160,9 +213,10 @@ enum Sheet: Identifiable {
     func status() async throws {
         try? await refreshCustomTags()
         let value = try await backend.call("figure_library_source_status")
-        setupRequired = value["setup"]["required"].bool
-        if value["library"]["directorySource"].string != "legacy-default" { libraryDirectory = value["library"]["root"].string }
-        workspaceDirectory = value["workspace"]["root"].string
+        let library = value["library"], workspace = value["workspace"], setup = value["setup"]
+        let source = library["directorySource"].string
+        libraryBinding.receive(path: source == "legacy-default" ? "" : library["root"].string, bound: setup["libraryBound"], source: source)
+        workspaceBinding.receive(path: workspace["root"].string, bound: setup["workspaceBound"], source: workspace["directorySource"].string)
         if let connection = try? await backend.request("connection") { connectionConfiguration = connection.pretty }
         if let cache = try? await backend.request("preview-cache") { previewCache = cache }
         if let network = try? await backend.request("network-access") { networkAccess = network }
@@ -259,8 +313,8 @@ enum Sheet: Identifiable {
     func previousPage() {
         if let previous = pages[result["pageIndex"].int - 1] { result = previous.0; thumbnails = previous.1 }
     }
-    func thumbnail(_ candidate: JSON) -> NSImage? {
-        let value = thumbnails[candidate["candidateId"].string]["previewDataUrl"].string
+    func thumbnail(_ candidate: JSON, from scopedThumbnails: JSON? = nil) -> NSImage? {
+        let value = (scopedThumbnails ?? thumbnails)[candidate["candidateId"].string]["previewDataUrl"].string
         guard let payload = value.split(separator: ",", maxSplits: 1).last, let data = Data(base64Encoded: String(payload)) else { return nil }
         return NSImage(data: data)
     }
@@ -268,18 +322,29 @@ enum Sheet: Identifiable {
     func favorite(_ candidate: JSON) -> JSON? {
         favorites.first { $0["exactSelector"] == candidate["exactSelector"] }
     }
-    func toggleFavorite(_ candidate: JSON) async throws {
+    func toggleFavorite(_ candidate: JSON, resultSetId: String) async throws {
         let arguments: [String: JSON]
         if let existing = favorite(candidate) { arguments = ["action": text("remove"), "id": existing["id"]] }
-        else { arguments = ["action": text("add"), "resultSetId": result["resultSetId"], "candidateId": candidate["candidateId"]] }
+        else { arguments = ["action": text("add"), "resultSetId": text(resultSetId), "candidateId": candidate["candidateId"]] }
         favorites = try await backend.request("favorites", object(arguments))["items"].array
     }
     func removeFavorite(_ entry: JSON) async throws {
         favorites = try await backend.request("favorites", object(["action": text("remove"), "id": entry["id"]]))["items"].array
     }
     func openFavorite(_ entry: JSON) async throws {
-        try display(await backend.request("favorites", object(["action": text("open"), "id": entry["id"]])))
-        if let candidate = result["candidates"].array.first { sheet = .candidate(candidate) }
+        let response = try await backend.request("favorites", object(["action": text("open"), "id": entry["id"]]))
+        let favoriteResult = try backend.check(response)
+        guard let row = favoriteResult["candidates"].array.first(where: { $0["exactSelector"] == entry["exactSelector"] }),
+              let detail = CandidateDetailPage(result: favoriteResult, thumbnails: response["_meta"]["candidatePreviews"], candidateId: row["candidateId"]) else {
+            throw LocalError(message: "暂时无法打开收藏的精确版本，已保留原搜索结果。")
+        }
+        guard section == .favorites else { return }
+        sheet = .candidate(detail)
+    }
+    func openGalleryCandidate(_ candidate: JSON) {
+        if let page = CandidateDetailPage(result: result, thumbnails: thumbnails, candidateId: candidate["candidateId"]) {
+            sheet = .candidate(page)
+        }
     }
     func loadLibrary() async throws { try? await refreshCustomTags(); library = try backend.check(await backend.request("library"))["items"].array }
     func inspect(_ templateID: String) async throws { sheet = .library(try await backend.call("figure_library_review_open", ["templateId": text(templateID)])) }
@@ -291,17 +356,23 @@ enum Sheet: Identifiable {
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowedFileTypes = types
         return panel.runModal() == .OK ? panel.url : nil
     }
-    func bind() async throws {
-        let workspace = workspaceDirectory
-        let value = try await backend.call("figure_library_plan_bind_global", ["libraryDirectory": text(libraryDirectory), "migrationMode": text("none")])
-        let plan = value["plan"]
-        sheet = .plan(PendingPlan(title: "设置图库存储位置", value: value, operation: "figure_library_apply_bind_global", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
-            guard let self = self else { return }
-            let value = try await self.backend.call("figure_library_plan_bind_workspace", ["workspaceDirectory": text(workspace)])
-            self.sheet = .plan(PendingPlan(title: "绑定本地工作区", value: value, operation: "figure_library_apply_bind_workspace", arguments: ["planDigest": value["plan"]["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
-                try await self?.status(); self?.message = "本机目录已绑定。"
+    func planBinding(_ kind: DirectoryBindingKind) async throws {
+        let isLibrary = kind == .library
+        let draft = isLibrary ? libraryBinding : workspaceBinding
+        guard draft.canReview else { return }
+        let scope = isLibrary ? "global" : "workspace"
+        let args = isLibrary ? ["libraryDirectory": text(draft.path), "migrationMode": text("none")] : ["workspaceDirectory": text(draft.path)]
+        let value = try await backend.call("figure_library_plan_bind_" + scope, args)
+        guard (isLibrary ? libraryBinding.path : workspaceBinding.path) == draft.path else {
+            message = "输入的目录已更改，请重新检查当前路径。"; return
+        }
+        sheet = .plan(PendingPlan(title: isLibrary ? "设置图库存储位置" : "设置本地工作区", value: value, operation: "figure_library_apply_bind_" + scope,
+            arguments: ["planDigest": value["plan"]["planDigest"], "operationId": text(UUID().uuidString)], after: { [weak self] in
+                guard let self = self else { return }
+                if isLibrary, self.libraryBinding.path == draft.path { self.libraryBinding.path = self.libraryBinding.saved }
+                if !isLibrary, self.workspaceBinding.path == draft.path { self.workspaceBinding.path = self.workspaceBinding.saved }
+                self.message = isLibrary ? "图库位置已保存。" : "工作区位置已保存。"
             }))
-        }))
     }
     func apply(_ plan: PendingPlan) async throws {
         _ = try await backend.call(plan.operation, plan.arguments, approve: true)
@@ -318,23 +389,36 @@ enum Sheet: Identifiable {
         let plan = value["plan"]
         sheet = .plan(PendingPlan(title: config.1, value: value, operation: "figure_library_apply_" + config.0, arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedTemplateId": text(templateID), "expectedSeriesDigest": plan["expectedSeriesDigest"]], after: { [weak self] in try await self?.loadLibrary() }))
     }
-    func materialize(_ candidate: JSON, preview: JSON, image: Data, destination: String, network: Bool) async throws {
-        let confirmed = try await backend.confirm(preview, image: image)
-        let value = try await backend.call("figure_library_plan_materialize", ["providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"], "previewReceipt": confirmed["previewReceipt"], "destination": text(destination), "allowNetwork": .bool(network)])
-        let plan = value["plan"]
-        sheet = .plan(PendingPlan(title: "保存精确模板到项目", value: value, operation: "figure_library_apply_materialize", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedProviderId": candidate["providerId"], "expectedTarget": plan["target"]], after: { [weak self] in self?.message = "模板已保存。未执行绘图代码。" }))
+    func materialize(_ candidate: JSON, presentation: UUID, preview: JSON, image: Data, destination: String, network: Bool) async throws {
+        let owner = presentation.uuidString
+        guard sheet?.id == owner else { return }
+        do {
+            let confirmed = try await backend.confirm(preview, image: image)
+            guard sheet?.id == owner else { return }
+            let value = try await backend.call("figure_library_plan_materialize", ["providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"], "previewReceipt": confirmed["previewReceipt"], "destination": text(destination), "allowNetwork": .bool(network)])
+            guard sheet?.id == owner else { return }
+            let plan = value["plan"]
+            sheet = .plan(PendingPlan(title: "将「\(candidate["title"].string)」保存到项目", value: value, operation: "figure_library_apply_materialize", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedProviderId": candidate["providerId"], "expectedTarget": plan["target"]], after: { [weak self] in self?.message = "模板已保存。未执行绘图代码。" }))
+        } catch {
+            if sheet?.id == owner { throw error }
+        }
     }
     func importAsset(title: String, description: String, application: String, dataProfile: String, license: String, language: String, image: URL, code: URL?) async throws {
         let imagePath = try await backend.upload(image)
         let codePath = try await code.asyncMap { try await self.backend.upload($0) }
         var arguments: [String: JSON] = [
-            "mode": text("create"), "title": text(title), "description": text(description), "application": text(application), "dataProfile": text(dataProfile), "license": text(license), "language": text(language),
+            "mode": text("create"), "title": text(title), "description": text(description), "application": text(application), "dataProfile": text(dataProfile), "license": text(license),
             "assetKind": text(codePath == nil ? "visual_reference" : "plot_template"), "codeStatus": text(codePath == nil ? "none" : "scaffold"), "executionStatus": text("not_run"),
             "visualAssets": .array([object(["assetId": text("reference"), "sourcePath": text(imagePath), "visualRole": text("source_reference")])]),
             "confirmations": object(["createOrUpdate": .bool(true), "figureUnitBoundary": .bool(true), "multiImageGrouping": .bool(true), "primaryPreview": .bool(true), "assetKind": .bool(true), "canonicalImplementation": .bool(true), "codeRelationships": .bool(true), "codeOrigin": .bool(true), "executionClaim": .bool(true), "duplicateDecision": text("create_new")])
         ]
         if let codePath = codePath {
-            arguments["codeAssets"] = .array([object(["assetId": text("code"), "sourcePath": text(codePath), "codeOrigin": text("user_supplied"), "language": text(language)])])
+            var asset = ["assetId": text("code"), "sourcePath": text(codePath), "codeOrigin": text("user_supplied")]
+            if !language.isEmpty {
+                arguments["language"] = text(language)
+                asset["language"] = text(language)
+            }
+            arguments["codeAssets"] = .array([object(asset)])
             arguments["canonicalCodeAssetId"] = text("code")
             arguments["figureCodeLinks"] = .array([object(["visualAssetId": text("reference"), "codeAssetIds": .array([text("code")]), "relationship": text("user_supplied_pair"), "confirmedBy": text("user"), "evidence": text("用户在本地客户端提供图片与代码并明确确认关联。")])])
         }

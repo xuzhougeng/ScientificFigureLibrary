@@ -8,10 +8,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DefaultProviderRegistry, FigureYaProviderAdapter, LocalPublishedProviderAdapter } from "../src/provider-registry.ts";
 import { createServer } from "../src/server.ts";
 import { includesTool, PROFILE_TOOL_NAMES, resolveToolProfile, TOOL_PROFILE_ENV, type ToolProfile } from "../src/tool-profiles.ts";
-// @ts-expect-error The release helper is an untyped ESM script.
-import { STANDARD_TOOL_NAMES } from "../scripts/package-release-lib.mjs";
+// @ts-expect-error Release tooling is plain JavaScript.
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
 
-const standard = new Set<string>(STANDARD_TOOL_NAMES as string[]);
+const standard = new Set<string>(STANDARD_TOOL_NAMES);
 
 test("tool profile resolution defaults to full and rejects unknown values", () => {
   assert.equal(resolveToolProfile({}), "full");

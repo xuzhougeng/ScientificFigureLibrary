@@ -1,3 +1,5 @@
+// @ts-expect-error Release tooling is plain JavaScript.
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -13,7 +15,6 @@ const releaseLibrary = await import("../scripts/package-release-lib.mjs");
 const releasePreflight = await import("../scripts/release-preflight.mjs");
 const {
   BOOTSTRAP_COMMUNITY_COMMIT,
-  STANDARD_TOOL_NAMES,
   assertExactInventory,
   assertFinalCommunitySnapshot,
   auditPackageContents,
@@ -388,11 +389,13 @@ test("every public package entrypoint is gated by the final Community snapshot",
       path.join(repositoryRoot, "scripts", `package-${host}.mjs`),
       "utf8",
     );
-    assert.match(entrypoint, /await assertPluginReleaseReady\(\);/u);
-    assert.ok(
-      entrypoint.indexOf("await assertPluginReleaseReady();") <
-        entrypoint.indexOf("writeVerifiedZip("),
-      `${host} direct entrypoint must recheck the release gate before producing a ZIP`,
-    );
+    assert.ok(entrypoint.includes(`await packageHostPlugin("${host}");`), `${host} must use the gated ZIP pipeline`);
+  }
+  const pipeline = await fs.readFile(path.join(repositoryRoot, "scripts/package-host-plugin.mjs"), "utf8");
+  let previous = -1;
+  for (const step of ["await assertPluginReleaseReady(", "await writeVerifiedZip(", "await smokePackagedPlugin(", "await publishVerifiedZip("]) {
+    const index = pipeline.indexOf(step);
+    assert.ok(index > previous, `shared pipeline missing or reordered: ${step}`);
+    previous = index;
   }
 });

@@ -1,12 +1,10 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerBundleTools } from "../src/bundle-tools.ts";
+import { defineBundleOperations } from "../src/bundle-tools.ts";
 import type { CurrentLibraryContext } from "../src/library-binding-tools.ts";
 import {
   ensureLibraryRootMarker,
@@ -121,12 +119,7 @@ async function publishedContext(root: string): Promise<CurrentLibraryContext> {
 }
 
 async function startClient(context: CurrentLibraryContext) {
-  const server = new McpServer({ name: "Bundle tools test", version: "0.5.0" });
-  registerBundleTools({ server, currentLibraries: async () => context });
-  const client = new Client({ name: "bundle-tools-test", version: "0.5.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineBundleOperations({ operations, currentLibraries: async () => context }));
   return { client, server };
 }
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { isolateTestEnvironment } from "./test-environment.mjs";
+import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -32,17 +34,7 @@ await fs.writeFile(
   `${JSON.stringify({ schema: "figure-library.smoke-execution.v1", exitCode: 0 })}\n`,
 );
 
-const childEnvironment = Object.fromEntries(
-  Object.entries(process.env).filter((entry) => typeof entry[1] === "string"),
-);
-childEnvironment.FIGURE_LIBRARY_DIR = libraryDirectory;
-for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]) childEnvironment[key] = path.join(smokeRoot, "user-state");
-childEnvironment.SFL_DIAGNOSTICS_DIR = path.join(smokeRoot, "diagnostics");
-childEnvironment.SFL_WORKSPACE_LOCATOR_PATH = path.join(smokeRoot, "user-state", "workspace.json");
-childEnvironment.SFL_PREVIEW_CACHE_DIR = path.join(smokeRoot, "library", "indexes", "preview-cache", "v1");
-childEnvironment.SFL_OPEN_FIGURE_AUTO_REFRESH = "0";
-childEnvironment.SFL_MCP_UPDATE_NOTICES = "0";
-delete childEnvironment.FIGURE_WORKSPACE_DIR;
+const childEnvironment = isolateTestEnvironment({ ...process.env }, smokeRoot, libraryDirectory);
 
 const client = new Client({ name: "scientific-figure-library-smoke", version: VERSION });
 const transport = new StdioClientTransport({
@@ -90,7 +82,7 @@ try {
   await client.connect(transport);
   smokeStep = "list-tools";
   const listed = await client.listTools();
-  const names = listed.tools.map((tool) => tool.name).sort();
+  const names = assertExactToolInventory(listed.tools, "standard server");
   const networkResult = await client.callTool({ name: "figure_library_network_status", arguments: {} });
   const networkStatus = networkResult.structuredContent;
   assertTextFields(networkResult, ["OUTCOME: ok", "TERMINAL: true", "RETRY_SAME_CALL: false", "CODE: network_status"], "network status");
@@ -101,77 +93,6 @@ try {
   assertTextFields(updateResult, ["TERMINAL: true", "RETRY_SAME_CALL: false"], "update status");
   if (updateStatus?.envelope?.schema !== "figure-library.tool-outcome.v1") throw new Error("MCP update status omitted its envelope");
   if (updateStatus.currentVersion !== VERSION || typeof updateStatus.stale !== "boolean") throw new Error("MCP update status is incomplete");
-  const required = [
-    "figure_library_open",
-    "figure_library_search",
-    "figure_library_search_page",
-    "figure_library_describe",
-    "figure_library_preview",
-    "figure_library_preview_exact",
-    "figure_library_preview_exact_headless",
-    "figure_library_confirm_selection",
-    "figure_library_confirm_selection_headless",
-    "figure_library_create_plot_task_headless",
-    "figure_library_record_ui_event",
-    "figure_library_get_skill",
-    "figure_library_get_candidate_images",
-    "figure_library_export_diagnostics",
-    "figure_library_source_status",
-    "figure_library_plan_bind_global",
-    "figure_library_apply_bind_global",
-    "figure_library_plan_bind_workspace",
-    "figure_library_apply_bind_workspace",
-    "figure_library_plan_recover_write_lock",
-    "figure_library_apply_recover_write_lock",
-    "figure_library_review_open",
-    "figure_library_preview_working_revision",
-    "figure_library_template_history",
-    "figure_library_diff_revisions",
-    "figure_library_plan_working_revision",
-    "figure_library_apply_working_revision",
-    "figure_library_plan_review_gate_update",
-    "figure_library_apply_review_gate_update",
-    "figure_library_plan_publish",
-  "figure_library_plan_publish_working_revision",
-    "figure_library_apply_publish",
-  "figure_library_apply_publish_working_revision",
-    "figure_library_plan_discard_working_revision",
-    "figure_library_apply_discard_working_revision",
-    "figure_library_plan_restore_release",
-    "figure_library_apply_restore_release",
-    "figure_library_plan_adopt_versioning",
-    "figure_library_apply_adopt_versioning",
-    "figure_library_plan_materialize",
-    "figure_library_apply_materialize",
-    "figure_library_plan_bundle_export",
-    "figure_library_apply_bundle_export",
-    "figure_library_plan_full_restore",
-    "figure_library_apply_full_restore",
-    "figure_library_plan_template_bundle_import",
-    "figure_library_apply_template_bundle_import",
-    "figure_library_list_catalog",
-    "figure_library_list_provider_sources",
-    "figure_library_network_status",
-    "figure_library_network_test",
-    "figure_library_update_status",
-    "figure_library_plan_provider_source_change",
-    "figure_library_apply_provider_source_change",
-    "figure_library_plan_publication_export",
-    "figure_library_apply_publication_export",
-    "figure_library_github_auth_status",
-    "figure_library_github_auth_instructions",
-    "figure_library_plan_publication_pr",
-    "figure_library_apply_publication_pr",
-    "figure_library_plan_open_figure_module_pr",
-    "figure_library_apply_open_figure_module_pr",
-  ].sort();
-  if (JSON.stringify(names) !== JSON.stringify(required)) {
-    const missing = required.filter((name) => !names.includes(name));
-    const unexpected = names.filter((name) => !required.includes(name));
-    throw new Error(
-      `standard tool inventory differs: missing=${JSON.stringify(missing)} unexpected=${JSON.stringify(unexpected)}`,
-    );
-  }
   for (const [toolName, visibility] of [
     ["figure_library_search", "model"],
     ["figure_library_preview_exact", "app"],

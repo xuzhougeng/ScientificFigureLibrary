@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/sfl-banner.svg" alt="Scientific Figure Library：本机优先的科学图库 MCP App，用于 Claude Science 与 Wisp Science。" width="100%" />
+  <img src=".github/assets/sfl-banner.svg" alt="Scientific Figure Library：保存在本机的科学图与代码知识库。" width="100%" />
 </p>
 
 # Scientific Figure Library
@@ -12,14 +12,14 @@
 [协议说明](docs/PROTOCOL.md) ·
 [Releases](https://github.com/xuzhougeng/ScientificFigureLibrary/releases)
 
-Scientific Figure Library（SFL）是**本机优先**的 MCP 服务和 MCP App：把你自己的
-科学图和代码收入**本机一份全局 Library**，审阅后发布成不可变 Release，再在
-**Claude Science**、**Wisp Science**、**Codex**、**Cursor**、**Pi**、**dsh** 等宿主里跨项目复用。
+Scientific Figure Library（SFL）是**保存在本机的科学图与代码知识库**。你可以自己浏览，也可以让编码助手检索同一份图库。SFL 不执行绘图代码。
 
-图库目录由你指定，不会悄悄写进当前项目。服务器**不执行**绘图代码。默认检索顺序为
-**Local Published → FigureYa → Open Figure Modules → 已启用的动态个人 Provider**。
-Community 代码和旧资产保留用于显式兼容访问，但已冻结，且不再参与默认搜索
-（`includeInDefaultSearch: false`）。你自己的图形仍以 **Local Published** 为权威。
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 看图、收藏参考，或保存自己的图片和代码 | [安装本地客户端](docs/INSTALL_LOCAL.md)，选择对应系统的标准包，已内置 Node，不需要安装 Agent 或配置 MCP。 |
+| 在 Claude、Codex、Pi 等工具中找图、复用模板 | 已安装客户端：打开「连接外部工具」，选择自己的宿主并复制配置。未安装客户端：[按宿主接入](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#connect-a-coding-agent)。同一个宿主只需选一种接入方式。 |
+
+图库目录由你指定。将审阅好的版本发布到本地图库，不等于上传 GitHub；把某一份模板保存到项目，是另一次需要确认的操作。
 
 <p align="center">
   <img src="docs/assets/sfl-gallery.png" alt="Scientific Figure Library：浏览本机已发布的科学图模板。" width="100%" />
@@ -30,16 +30,11 @@ Community 代码和旧资产保留用于显式兼容访问，但已冻结，且�
 提供 macOS 原生 Apple Silicon / Intel 独立 DMG、免管理员权限的 Windows 安装包，以及内置 Node 的 Windows 与 Linux ZIP。均提供内置 Node 与使用本机 Node.js 22+ 的 `no-node` 版；图库预览按需下载。安装方式和签名限制见
 [本地客户端安装说明](docs/INSTALL_LOCAL.md)。macOS 预览版尚未经过 Developer ID 签名和 Apple 公证。
 
-## 安装
+## 连接后试一次
 
-```text
-从 https://github.com/xuzhougeng/ScientificFigureLibrary 安装。按
-docs/QUICKSTART.md。需要 Node.js 22+。stdio MCP 名称 figure-library，
-入口 dist/index.js。Wisp Science 用 npm run package:wisp 后安装插件。Cursor 用 npm run package:cursor，解压到 ~/.cursor/plugins/local/figure-library/。Pi：pi install npm:pi-mcp-adapter 后 pi install npm:scientific-figure-library。dsh：dsh plugin --profile web add scientific-figure-library。
-先绑定本机全局绘图仓库（Library）和本地工作区。不要运行用户绘图脚本。
-```
+在宿主里说：「检查图库是否就绪；如果缺少目录，只问我缺少的那一项，确认路径后再绑定。然后找几张火山图给我看，先不保存文件，也不运行代码。」
 
-完整工具契约见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
+能列出工具说明连接已建立；看见带名称的候选图片，才说明这个宿主能展示图片。不支持 MCP App 的宿主仍可通过标准图片工具读图。宿主安装命令见[快速开始](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md)，Pi 用户也可看[中文教程](docs/PI_TUTORIAL.zh-CN.md)。
 
 ## 模板说明与内置 Skills
 

@@ -5,7 +5,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { createSearchResultReceiver, parseSearchToolResult } from "../app/search-result-receiver.ts";
-import type { Candidate, SearchResult } from "../app/view.ts";
+import type { Candidate, SearchResult } from "../app/search-result.ts";
 
 // Public, synthetic fixtures only. No user Library, bindings, images or tokens.
 const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -150,10 +150,11 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
           getHostCapabilities(){return {serverTools:{},updateModelContext:{text:{}}};}
           callServerTool(request){
             window.__testBridge.calls.push(request.name);
-            if(request.name==='figure_library_source_status')return Promise.resolve({structuredContent:{setup:{required:false}}});
+            if(request.name==='figure_library_source_status')return Promise.resolve(window.__testBridge.setup);
             if(request.name==='figure_library_search_page')return Promise.resolve(window.__testBridge.next);
-            throw Error('Unexpected tool call');
+            return window.__testBridge.answer(request.name);
           }
+          updateModelContext(input){window.__testBridge.handoffs.push(input.content[0].text);return Promise.resolve();}
         }
         export const applyDocumentTheme=()=>{},applyHostFonts=()=>{},applyHostStyleVariables=()=>{};
       ` }));
@@ -162,7 +163,27 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
   const html = await fs.readFile(new URL("../app/mcp-app.html", import.meta.url), "utf8");
   const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://sfl-test.invalid/" });
   const window = dom.window;
-  const bridge = { app: undefined as { ontoolresult: (result: unknown) => void } | undefined, next: second, calls: [] as string[] };
+  function pending<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const confirmation = pending<unknown>();
+  const setupProbe = pending<unknown>();
+  const missingWorkspace = { structuredContent: { setup: { required: true, missingConfirmations: ["localWorkspaceDirectory"] } } };
+  const bridge = {
+    app: undefined as { ontoolresult: (result: unknown) => void } | undefined,
+    next: second as typeof second | Promise<typeof second>, calls: [] as string[], handoffs: [] as string[], setup: setupProbe.promise,
+    answer(name: string) {
+      if (name === "figure_library_preview_exact") return Promise.resolve({
+        structuredContent: { correlationId: "c", previewSha256: "f".repeat(64), bytes: 1 },
+        _meta: { exactPreview: { previewDataUrl: PIXEL, previewChallenge: "challenge" } },
+      });
+      if (name === "figure_library_confirm_selection") return confirmation.promise;
+      if (name === "figure_library_record_ui_event") return Promise.resolve({});
+      throw new Error("Unexpected tool: " + name);
+    },
+  };
   Object.assign(window, { TextEncoder, TextDecoder, __testBridge: bridge,
     openai: { toolOutput: first.structuredContent, toolResponseMetadata: { mcp_tool_result: first } } });
   window.scrollTo = () => {};
@@ -173,6 +194,8 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
   try {
     window.eval(bundled.outputFiles[0]!.text); await settle();
     assert.equal(window.document.querySelectorAll("#cards img").length, 2);
+    setupProbe.resolve(missingWorkspace); await settle();
+    assert.equal(window.document.getElementById("app")!.dataset.setupRequired, "false", "a slower setup probe must not cover the active search");
     assert.match(window.document.getElementById("page-status")!.textContent!, /第 1 \/ 2 页/);
     click(".candidate-title");
     assert.match(window.document.getElementById("plot-set-count")!.textContent!, /1/);
@@ -193,20 +216,67 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
     bridge.app!.ontoolresult(payload(1, true, "test-new-search"));
     assert.match(window.document.getElementById("plot-set-count")!.textContent!, /0/);
     assert.deepEqual(bridge.calls, ["figure_library_source_status", "figure_library_search_page"]);
+
+    bridge.app!.ontoolresult(payload(1, false, "test-hydration"));
+    click(".candidate-action");
+    const openDetail = window.document.querySelector("dialog[open]");
+    assert.ok(openDetail);
+    const upgraded = payload(1, true, "test-hydration");
+    Object.assign(window, { openai: { toolOutput: upgraded.structuredContent, toolResponseMetadata: { mcp_tool_result: upgraded } } });
+    window.dispatchEvent(new window.Event("openai:set_globals"));
+    assert.equal(window.document.querySelectorAll("#cards img").length, 2);
+    assert.equal(window.document.querySelector("dialog[open]"), openDetail, "private thumbnails must not interrupt an open detail");
+    click(".dialog-close");
+    assert.equal(window.document.activeElement, window.document.querySelector(".candidate-action"), "closing returns focus to the live card");
+    bridge.app!.ontoolresult(payload(1, true, "test-new-search"));
+
+
+    // Both requests started on A. A host notification replaces the displayed
+    // search while the receipt and page response are still pending.
+    const laterPage = pending<typeof second>();
+    bridge.next = laterPage.promise;
+    click("#next-page");
+    click(".candidate-action"); click(".exact-preview-action"); await settle();
+    window.document.querySelector(".detail-preview img")!.dispatchEvent(new window.Event("load"));
+    click(".confirm-action");
+    assert.ok(bridge.calls.includes("figure_library_confirm_selection"));
+    bridge.app!.ontoolresult(payload(1, true, "test-latest-search"));
+    confirmation.resolve({ structuredContent: { previewReceipt: "receipt", confirmationMode: "user" } });
+    await settle();
+    const handoff = JSON.parse(bridge.handoffs[0]!.split("```json\n")[1]!.split("\n```")[0]!);
+    assert.equal(handoff.resultSetId, "test-new-search", "a receipt must travel with the original result set");
+    laterPage.resolve(payload(2, true, "test-new-search"));
+    await settle();
+    assert.match(window.document.getElementById("page-status")!.textContent!, /第 1 \/ 2 页/);
+    assert.match(window.document.querySelector(".card")!.getAttribute("data-candidate-id")!, /test-latest-search/);
   } finally { window.close(); }
 
   const late = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://sfl-test.invalid/" });
-  const lateBridge = { app: undefined as typeof bridge.app, next: second, calls: [] as string[] };
+  const lateBridge = { app: undefined as typeof bridge.app, next: second, calls: [] as string[], setup: missingWorkspace };
   try {
     Object.assign(late.window, { TextEncoder, TextDecoder, __testBridge: lateBridge });
     Object.defineProperty(late.window, "openai", { configurable: true, get() { throw new Error("Compatibility globals unavailable"); } });
     late.window.eval(bundled.outputFiles[0]!.text); await settle();
+    const doc = late.window.document;
+    assert.equal(doc.getElementById("app")!.dataset.setupRequired, "true");
+    assert.match(doc.getElementById("empty")!.textContent!, /本地工作区目录/);
+    assert.doesNotMatch(doc.getElementById("empty")!.textContent!, /全局图库/);
+    assert.equal(doc.getElementById("plot-set-bar")!.hidden, true);
     assert.equal(late.window.document.querySelectorAll("#cards .card").length, 0);
     Object.defineProperty(late.window, "openai", { configurable: true, value: { toolOutput: first.structuredContent, toolResponseMetadata: { call_tool_result: first } } });
     late.window.dispatchEvent(new late.window.Event("openai:set_globals"));
     assert.equal(late.window.document.querySelectorAll("#cards img").length, 2, "late initial globals hydrate without a standard notification");
     lateBridge.app!.ontoolresult(first);
     assert.equal(late.window.document.querySelectorAll("#cards img").length, 2);
+    assert.equal(doc.getElementById("app")!.dataset.setupRequired, "false");
+    assert.match(doc.querySelector("h1")!.textContent!, /选择科学绘图模板/);
+    lateBridge.app!.ontoolresult(missingWorkspace);
+    late.window.dispatchEvent(new late.window.Event("openai:set_globals"));
+    assert.equal(doc.querySelectorAll(".card").length, 0, "explicit setup must clear stale selection controls");
+    lateBridge.app!.ontoolresult({ structuredContent: { ...first.structuredContent, candidates: [], resultSetId: "none", pagination: { total: 0, pageIndex: 0, pageSize: 6, hasMore: false, nextCursor: null } } });
+    assert.match(doc.getElementById("empty")!.textContent!, /没有找到匹配/);
+    assert.equal(doc.getElementById("pagination")!.hidden, true);
+    assert.equal(doc.getElementById("plot-set-bar")!.hidden, true);
     assert.deepEqual(lateBridge.calls, ["figure_library_source_status"]);
   } finally { late.window.close(); }
 });

@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canonicalJsonSha256, sha256 } from "./digests.ts";
+import { nativeTargetKey } from "./native-target.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
@@ -180,13 +182,9 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function sha256(value: Uint8Array | string) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
+// Bundle replay predates native-target v1: hash the key bytes, not a schema envelope.
 function nativePathDigest(value: string) {
-  const resolved = path.resolve(value).normalize("NFC");
-  return sha256(process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved);
+  return sha256(nativeTargetKey(value));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -300,7 +298,7 @@ async function immutableJson(file: string, value: unknown) {
 }
 
 function inventoryDigest(inventory: PortableInventoryEntry[]) {
-  return sha256(canonicalJson(inventory));
+  return canonicalJsonSha256(inventory);
 }
 
 function inventoryJsonl(inventory: PortableInventoryEntry[]) {
@@ -374,7 +372,7 @@ function exactPublishedSeries(
 function digestWithout<T extends Record<string, unknown>>(value: T, field: keyof T) {
   const copy = { ...value };
   delete copy[field];
-  return sha256(canonicalJson(copy));
+  return canonicalJsonSha256(copy);
 }
 
 async function inventoryTree(options: {
@@ -465,33 +463,31 @@ async function verifyBundlePayload(
 
 function exportPlanDigest(plan: Omit<BundleExportPlanV1, "planDigest"> | BundleExportPlanV1) {
   const { planDigest: _digest, ...withoutDigest } = plan as BundleExportPlanV1;
-  return sha256(canonicalJson(withoutDigest));
+  return canonicalJsonSha256(withoutDigest);
 }
 
 function restorePlanDigest(
   plan: Omit<FullLibraryRestorePlanV1, "planDigest"> | FullLibraryRestorePlanV1,
 ) {
   const { planDigest: _digest, ...withoutDigest } = plan as FullLibraryRestorePlanV1;
-  return sha256(canonicalJson(withoutDigest));
+  return canonicalJsonSha256(withoutDigest);
 }
 
 function importPlanDigest(
   plan: Omit<TemplateBundleImportPlanV1, "planDigest"> | TemplateBundleImportPlanV1,
 ) {
   const value = plan as TemplateBundleImportPlanV1;
-  return sha256(
-    canonicalJson({
-      schema: value.schema,
-      planId: value.planId,
-      bundleDirectory: value.bundleDirectory,
-      bundleId: value.bundleId,
-      bundleInventoryDigest: value.bundleInventoryDigest,
-      targetTemplateId: value.targetTemplateId,
-      mode: value.mode,
-      lifecyclePlanDigest: value.lifecyclePlan.planDigest,
-      createdAt: value.createdAt,
-    }),
-  );
+  return canonicalJsonSha256({
+    schema: value.schema,
+    planId: value.planId,
+    bundleDirectory: value.bundleDirectory,
+    bundleId: value.bundleId,
+    bundleInventoryDigest: value.bundleInventoryDigest,
+    targetTemplateId: value.targetTemplateId,
+    mode: value.mode,
+    lifecyclePlanDigest: value.lifecyclePlan.planDigest,
+    createdAt: value.createdAt,
+  });
 }
 
 function validateRestoreReceiptForPlan(
@@ -583,7 +579,7 @@ function assertExportIntentMatchesPlan(
     intent.planId !== plan.planId ||
     intent.kind !== plan.kind ||
     intent.bundleId !== plan.bundle.bundleId ||
-    intent.bundleMetadataDigest !== sha256(canonicalJson(plan.bundle)) ||
+    intent.bundleMetadataDigest !== canonicalJsonSha256(plan.bundle) ||
     intent.inventoryDigest !== plan.bundle.payloadInventoryDigest
   ) {
     throw new Error("authoritative bundle export intent conflicts with the supplied export plan");
@@ -711,7 +707,7 @@ export class PortableBundleManager {
       kind: input.plan.kind,
       sourceLibraryId: input.plan.sourceLibraryId,
       bundleId: input.plan.bundle.bundleId,
-      bundleMetadataDigest: sha256(canonicalJson(input.plan.bundle)),
+      bundleMetadataDigest: canonicalJsonSha256(input.plan.bundle),
       inventoryDigest: input.plan.bundle.payloadInventoryDigest,
       targetPathDigest: nativePathDigest(input.target),
       expectedTargetState: "missing",
@@ -740,7 +736,7 @@ export class PortableBundleManager {
     const observedBundle = await readJson(path.join(target, "bundle.json"));
     if (
       !isRecord(observedBundle) ||
-      sha256(canonicalJson(observedBundle)) !== intent.bundleMetadataDigest ||
+      canonicalJsonSha256(observedBundle) !== intent.bundleMetadataDigest ||
       observedBundle.bundleId !== intent.bundleId ||
       observedBundle.sourceLibraryId !== intent.sourceLibraryId ||
       observedBundle.payloadInventoryDigest !== intent.inventoryDigest ||

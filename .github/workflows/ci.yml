@@ -87,6 +87,10 @@ jobs:
           }
       - name: Install locked dependencies
         run: npm ci
+      - name: Type check the native macOS client
+        if: runner.os == 'macOS'
+        shell: bash
+        run: xcrun swiftc -typecheck -swift-version 5 -target "$(uname -m)-apple-macos13.0" desktop/macos/Sources/*.swift
       - name: Test comment bot authorization and publishing
         run: node --test .github/tests/*.test.cjs
       - name: Check documentation links

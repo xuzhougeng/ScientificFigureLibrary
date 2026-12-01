@@ -16,7 +16,6 @@ const {
   buildGitHubReleaseBody,
   prepareGitHubRelease,
   checkReleaseTag,
-  pluginFileName,
 } = githubRelease;
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
@@ -57,7 +56,7 @@ async function writeInventory(directory: string, version: string, options: { omi
     await fs.writeFile(path.join(directory, `${name}.sha256`), `${sha256(bytes)}  ${name}\n`);
     sizes.set(name, bytes.byteLength);
   }
-  const zipName = pluginFileName("wisp", version);
+  const zipName = `scientific-figure-library-wisp-${version}.zip`;
   const zip = await fs.readFile(path.join(directory, zipName));
   if (!options.omitFeed) {
     const feed = {
