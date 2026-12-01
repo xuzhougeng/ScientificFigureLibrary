@@ -217,6 +217,20 @@ test("actual App entrypoint hydrates before notifications and preserves paging/s
     assert.match(window.document.getElementById("plot-set-count")!.textContent!, /0/);
     assert.deepEqual(bridge.calls, ["figure_library_source_status", "figure_library_search_page"]);
 
+    bridge.app!.ontoolresult(payload(1, false, "test-hydration"));
+    click(".candidate-action");
+    const openDetail = window.document.querySelector("dialog[open]");
+    assert.ok(openDetail);
+    const upgraded = payload(1, true, "test-hydration");
+    Object.assign(window, { openai: { toolOutput: upgraded.structuredContent, toolResponseMetadata: { mcp_tool_result: upgraded } } });
+    window.dispatchEvent(new window.Event("openai:set_globals"));
+    assert.equal(window.document.querySelectorAll("#cards img").length, 2);
+    assert.equal(window.document.querySelector("dialog[open]"), openDetail, "private thumbnails must not interrupt an open detail");
+    click(".dialog-close");
+    assert.equal(window.document.activeElement, window.document.querySelector(".candidate-action"), "closing returns focus to the live card");
+    bridge.app!.ontoolresult(payload(1, true, "test-new-search"));
+
+
     // Both requests started on A. A host notification replaces the displayed
     // search while the receipt and page response are still pending.
     const laterPage = pending<typeof second>();

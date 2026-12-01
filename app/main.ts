@@ -244,8 +244,8 @@ function updatePagination(result: SearchResult) {
   pagination.hidden = pageCount === 1;
 }
 
-function render(result: SearchResult) {
-  if (activeDetail?.dialog.open) activeDetail.dialog.close();
+function render(result: SearchResult, change: "page" | "thumbnails" = "page") {
+  if (change === "page" && activeDetail?.dialog.open) activeDetail.dialog.close();
   browsing.show(result);
   root.dataset.setupRequired = "false";
   heading.textContent = welcomeTitle;
@@ -285,12 +285,18 @@ function render(result: SearchResult) {
         },
         onClosed: () => {
           activeDetail = undefined;
+          // Late thumbnails replaced the original card, not the user’s focused detail.
+          if (!opener.isConnected && browsing.isShowing(result)) {
+            const card = Array.from(cards.querySelectorAll<HTMLElement>(".card")).find(item => item.dataset.candidateId === candidate.candidateId);
+            card?.querySelector<HTMLButtonElement>(".candidate-action")?.focus();
+          }
         },
         onRequestExactPreview: (detail) => void loadExactPreview(selection, detail),
         onRequestAgentReview: (detail) => void handoffForHeadlessReview(selection, detail),
       });
     },
   });
+  if (change === "thumbnails") return; // Do not reset an in-flight handoff or replace its feedback.
   status.textContent = serverToolsAvailable()
     ? "点击标题或空白处选择，查看详情用于浏览。以已选标记和计数为准；工具审批不代表已选模板。"
     : updateModelContextAvailable()
