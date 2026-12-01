@@ -91,3 +91,5 @@ WorkBuddy、Claude Desktop、Codex Desktop、Wisp Science 等；这些名称表�
 - 不计划：[#17](https://github.com/xuzhougeng/ScientificFigureLibrary/issues/17) 规范记忆、[#19](https://github.com/xuzhougeng/ScientificFigureLibrary/issues/19) 图级归档、[#21](https://github.com/xuzhougeng/ScientificFigureLibrary/issues/21) 主图/子图管理，均要求持续管理具体研究项目。
 
 这些记录用于解释产品边界，不代表相关用户需求没有价值。
+
+具体交互取舍、顾问意见和跨端验收范围见[体验审查记录](UX_REVIEW.zh-CN.md)。
