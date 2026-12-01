@@ -64,7 +64,8 @@ export const STANDARD_TOOL_NAMES = Object.freeze([
   "figure_library_template_history",
 ].sort());
 
-export function assertExactToolInventory(tools: readonly { name: string }[], label: string) {
+/** @param {{ name: string }[]} tools @param {string} label */
+export function assertExactToolInventory(tools, label) {
   const names = tools.map(tool => tool.name).sort();
   if (names.length !== STANDARD_TOOL_NAMES.length || names.some((name, i) => name !== STANDARD_TOOL_NAMES[i])) {
     const missing = STANDARD_TOOL_NAMES.filter(name => !names.includes(name));

@@ -1,4 +1,5 @@
-import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.ts";
+// @ts-expect-error Release tooling is plain JavaScript.
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";

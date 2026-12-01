@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
-import { STANDARD_TOOL_NAMES } from "./standard-tool-inventory.ts";
+import { STANDARD_TOOL_NAMES } from "./standard-tool-inventory.mjs";
 import { WISP_UPDATE_MANIFEST } from "./wisp-update-manifest.mjs";
 
 export { WISP_UPDATE_MANIFEST };

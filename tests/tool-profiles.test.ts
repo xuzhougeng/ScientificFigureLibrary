@@ -8,7 +8,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DefaultProviderRegistry, FigureYaProviderAdapter, LocalPublishedProviderAdapter } from "../src/provider-registry.ts";
 import { createServer } from "../src/server.ts";
 import { includesTool, PROFILE_TOOL_NAMES, resolveToolProfile, TOOL_PROFILE_ENV, type ToolProfile } from "../src/tool-profiles.ts";
-import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.ts";
+// @ts-expect-error Release tooling is plain JavaScript.
+import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
 
 const standard = new Set<string>(STANDARD_TOOL_NAMES);
 

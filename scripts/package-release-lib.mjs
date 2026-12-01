@@ -1,5 +1,5 @@
 import { isolateTestEnvironment } from "./test-environment.mjs";
-import { assertExactToolInventory } from "./standard-tool-inventory.ts";
+import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";

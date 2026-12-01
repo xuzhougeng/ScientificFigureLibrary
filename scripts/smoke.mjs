@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { isolateTestEnvironment } from "./test-environment.mjs";
-import { assertExactToolInventory } from "./standard-tool-inventory.ts";
+import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
