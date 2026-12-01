@@ -9,6 +9,9 @@ flowchart TD
   mcp --> service[library-service / OperationRegistry]
   shell[仅有 shell 的 Agent] --> cli[metadata-cli: search / describe]
   cli --> service
+  shell --> session[session-cli: 按行读写 JSON，临时展示图像]
+  session --> allow[cli-core: 显式命令清单]
+  allow --> service
   http --> service
   service --> search[ProviderRegistry / catalog / search]
   service --> commands[按业务划分的 define*Operations]

@@ -8,8 +8,9 @@ import ts from "typescript";
 
 const runtime = file => /^(src|app)\//u.test(file);
 const entrypoints = new Map([
-  ["src/index.ts", ["src/server.ts", "src/local/launch.ts", "src/metadata-cli.ts"]],
+  ["src/index.ts", ["src/server.ts", "src/local/launch.ts", "src/metadata-cli.ts", "src/session-cli.ts"]],
   ["src/metadata-cli.ts", []],
+  ["src/session-cli.ts", []],
   ["src/local/launch.ts", ["src/server.ts", "src/local/http.ts"]], // --local --stdio serves both
   ["src/server.ts", ["src/mcp-adapter.ts"]],
   ["src/mcp-adapter.ts", []],
@@ -73,7 +74,7 @@ export function architectureErrors(graph) {
       if (target.startsWith("app/")) errors.add(`Backend imports UI: ${file} -> ${target}`);
       if (entrypoints.has(target) && !entrypoints.get(file)?.includes(target)) errors.add(`Imports an outer adapter: ${file} -> ${target}`);
       if (!typeOnly && target.startsWith("@modelcontextprotocol/") &&
-          (!entrypoints.has(file) || file === "src/local/http.ts" || file === "src/metadata-cli.ts" || target.includes("/client/"))) {
+          (!["src/index.ts", "src/local/launch.ts", "src/server.ts", "src/mcp-adapter.ts"].includes(file) || target.includes("/client/"))) {
         errors.add(`Backend SDK runtime outside server adapter: ${file} -> ${target}`);
       }
     }

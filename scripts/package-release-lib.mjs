@@ -378,11 +378,10 @@ export async function smokePackagedNpm(options) {
   await fs.mkdir(foreignProjectDirectory, { recursive: true });
   await fs.mkdir(isolatedUserState, { recursive: true });
   const environment = isolateTestEnvironment({ ...process.env }, isolatedUserState);
+  const commandOptions = { cwd: foreignProjectDirectory, env: environment, encoding: "utf8", timeout: 20_000, windowsHide: true };
   // A packaged CLI must locate its own catalog, not rely on a checkout or an
   // MCP session. Resolve the chosen reference in a second, independent process.
-  const runCli = async (...args) => JSON.parse((await execFile(process.execPath, [entry, ...args], {
-    cwd: foreignProjectDirectory, env: environment, encoding: "utf8", timeout: 20_000, windowsHide: true,
-  })).stdout);
+  const runCli = async (...args) => JSON.parse((await execFile(process.execPath, [entry, ...args], commandOptions)).stdout);
   const search = await runCli("search", "FigureYa59volcanoV2", "--limit", "1");
   const candidate = search.candidates?.[0];
   assert(search.schema === "figure-library.cli.search.v1" && candidate?.ref, "packaged metadata search is unavailable");
@@ -391,6 +390,10 @@ export async function smokePackagedNpm(options) {
   const detail = await runCli("describe", "--ref-file", chosen);
   assert(detail.schema === "figure-library.cli.describe.v1" && isDeepStrictEqual(detail.item?.ref, candidate.ref)
     && detail.item?.title === candidate.title, "packaged CLI did not preserve the chosen version");
+  const session = JSON.parse((await execFile(process.execPath,
+    [path.join(root, "examples", "cli-session.mjs"), "FigureYa59volcanoV2"], commandOptions)).stdout);
+  assert(session.operations.includes("preview") && session.operations.includes("materialize-plan") &&
+    session.candidates.some(item => isDeepStrictEqual(item.ref, candidate.ref)), "installed session example cannot find the exact figure");
   let stderr = "";
   const client = new Client({ name: "sfl-npm-foreign-cwd-smoke", version: options.version });
   try {

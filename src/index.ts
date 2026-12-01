@@ -4,6 +4,7 @@ import { createServer } from "./server.ts";
 import { VERSION } from "./version.ts";
 import { launchLocalClient } from "./local/launch.ts";
 import { runMetadataCli, writeCliError } from "./metadata-cli.ts";
+import { runSessionCli } from "./session-cli.ts";
 
 const args = process.argv.slice(2);
 const [command, ...rest] = args;
@@ -11,6 +12,9 @@ const local = args.includes("--local") && args.every(arg => ["--local", "--stdio
 
 if (command === "search" || command === "describe") {
   await runMetadataCli(command, rest);
+} else if (command === "session") {
+  try { await runSessionCli(rest); }
+  catch { console.error("SFL session ended unexpectedly. No session handles can be reused."); process.exitCode = 1; }
 } else if (command === "--help" || command === "-h" || (local && (args.includes("--help") || args.includes("-h")))) {
   console.log(`Scientific Figure Library ${VERSION}
 
@@ -18,6 +22,7 @@ Usage:
   scientific-figure-library                            Start the MCP server over stdio
   scientific-figure-library search <query> [--limit N] [--json]
   scientific-figure-library describe --ref-file <path|-> [--json]
+  scientific-figure-library session                    Use core library operations over JSON Lines
   scientific-figure-library --local [--no-open]        Start the local library client
   scientific-figure-library --local --stdio            Start the local client with MCP
 
