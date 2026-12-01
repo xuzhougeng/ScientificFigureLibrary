@@ -66,7 +66,7 @@ function fromAcp() {
 }
 const { outputs, answer, model, tool } = stream.some(e => e.sent === "initialize") ? fromAcp() : fromClaude();
 assert.ok(outputs.some(x => !x.error &&
-  /(?:scientific-figure-library(?:\.cmd)?|scientific-figure-library[/\\]dist[/\\]index\.js["']?)\s+--help/.test(x.command) &&
+  /(?:^|[\s"'\\/])(?:sfl(?:\.cmd)?|scientific-figure-library(?:\.cmd|[/\\]dist[/\\]index\.js)?)["']?\s+--help(?:\s|$)/u.test(x.command) &&
   /search/.test(x.stdout) && /describe/.test(x.stdout)));
 const jsonResults = outputs.flatMap(({ stdout, error }) => {
   if (error) return [];
