@@ -18,6 +18,9 @@ machine can use the same explicitly bound Library; neither executes plotting cod
 
 ## Connect a coding agent
 
+- **Shell access only?** Use [one-shot commands](#shell-only-agent) for
+  metadata. If you can keep a child process open, use a [CLI session](#persistent-cli-session)
+  for candidate images, exact preview and approved operations. Neither requires MCP.
 - **Already have the local app?** Open **连接外部工具**, select your host and
   copy its configuration. Keep the installed app in place: the host starts
   its own server using those executable paths. Restart the host and go to
@@ -29,6 +32,138 @@ machine can use the same explicitly bound Library; neither executes plotting cod
   [release assets](https://github.com/xuzhougeng/ScientificFigureLibrary/releases)
   or build it as shown below. A plugin and a bare MCP configuration in the
   same host expose duplicate tools.
+
+## Shell-only agent
+
+The command is **`sfl`** (lowercase); the npm **package name is still
+`scientific-figure-library`**. Do not install a package named `sfl`. The
+old `scientific-figure-library` command remains an alias for the same entry
+point, so existing scripts and MCP configurations need no edits.
+
+**Install from [GitHub Release v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0)**,
+the first release with `search`, `describe` and `session`. You need Node.js 22+
+in the environment **where the agent runs**. No Git checkout or build is
+required. Use the versioned tarball URL below rather than assuming the npm
+registry's `latest` tag has already updated. If you downloaded
+`scientific-figure-library-0.11.0.tgz` from the release page, you can use
+its quoted absolute path in place of the URL.
+
+**PowerShell 7 (Windows):**
+
+```powershell
+$tgz = 'https://github.com/xuzhougeng/ScientificFigureLibrary/releases/download/v0.11.0/scientific-figure-library-0.11.0.tgz'
+$prefix = Join-Path $HOME 'SFL agent tools'
+npm.cmd install --prefix "$prefix" --no-save "$tgz"
+$sfl = Join-Path $prefix 'node_modules\.bin\sfl.cmd'
+& $sfl --help
+```
+
+On Windows the desktop launcher is still **`SFL.exe`**. If a bare `sfl`
+opens the desktop app or another command, run `Get-Command sfl -All` to see
+what PowerShell resolved. Use the explicit `& $sfl` path above; don't use
+`npx sfl` to resolve it, as that can fetch a different npm package.
+
+**macOS / Linux:**
+
+```sh
+prefix="$HOME/sfl-agent-tools"
+tgz="https://github.com/xuzhougeng/ScientificFigureLibrary/releases/download/v0.11.0/scientific-figure-library-0.11.0.tgz"
+npm install --prefix "$prefix" --no-save "$tgz"
+"$prefix/node_modules/.bin/sfl" --help
+```
+
+Verify that help lists **search**, **describe** and **session**. The v0.10.0
+release and earlier did not include them. With no subcommand the executable
+starts stdio MCP and waits for a host; `--local` still starts the local client.
+These install commands use a private prefix so they don't replace another
+host's global executable.
+
+**Search, then describe.** A successful command writes one UTF-8 JSON document
+to stdout by default (`--json` is optional). `figure-library.cli.search.v1`
+contains `query`, `total`, `candidates` and `sources`. Each candidate has
+`title`, `templateId`, `sourceLabel` and a `ref` with **both** `providerId`
+and `exactSelector`; when available, `matchEvidence` explains why it matched.
+Pass just the `ref` to describe, **not** the whole candidate or result.
+
+```powershell
+# PowerShell 7, using the installed $sfl above. Set native output and stdin
+# encoding before non-ASCII JSON.
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$lines = & $sfl search "火山图" --limit 3 --json
+$status = $LASTEXITCODE
+$found = ($lines -join [Environment]::NewLine) | ConvertFrom-Json -Depth 100
+if ($status -ne 0) { throw "$($found.error.code): $($found.error.message)" }
+if ($found.candidates.Count -gt 0) {
+    # Inspect the first match in this example, not an approval to use it.
+    $refJson = $found.candidates[0].ref | ConvertTo-Json -Compress -Depth 100
+    $refJson | & $sfl describe --ref-file - --json
+}
+```
+
+A caller that already has the reference as a UTF-8 JSON file can instead run
+`sfl describe --ref-file "C:\SFL work\ref.json" --json`.
+The result is `figure-library.cli.describe.v1` with an `item` describing
+that exact asset and its `item.ref`. If the source or version is unavailable,
+report the failure; don't silently substitute another record with the same title.
+
+Exit **0** means success, including an empty `candidates` array. Exit **2**
+means invalid command arguments, invalid UTF-8/JSON, an invalid reference
+envelope, or mismatched outer and selector provider IDs. Exit **1** means the
+input could not be read, a source is unavailable, or the provider could not
+resolve that exact identity (including malformed or stale provider-specific
+identity data inside an otherwise valid envelope). On failure, read the single JSON
+document on stdout: it has a `schema` and an `error` object with `code` and
+`message`. Stderr is only for additional diagnostics; keep it separate
+from stdout. These commands return metadata,
+not images, a reusable MCP cursor, a preview receipt, or a materialization plan.
+
+## Persistent CLI session
+
+Use `sfl session` when the next request depends on what
+you saw in the last one. The host starts **one** child, writes UTF-8 JSON Lines
+to its stdin, and reads a reply line from stdout for each request. There is no
+network listener. Running a new command for each line loses the session.
+No-argument stdio MCP is a different protocol.
+
+From a built checkout, try the [read-only Node example](../examples/cli-session.mjs):
+
+```powershell
+node "./examples/cli-session.mjs"
+```
+
+It uses Node's child-process API rather than shell quoting, so the same script
+works on Windows and POSIX. With the npm prefix from the installation example,
+the script is at `node "$prefix/node_modules/scientific-figure-library/examples/cli-session.mjs"`.
+The example does not confirm a selection or apply a plan.
+
+To see the whitelist **without** keeping a child open, run
+`sfl session --list`; to inspect the inputs for one
+operation, run `sfl session --help preview`. These
+discovery commands print JSON and exit. For a host that already has a child
+open, the equivalent **request lines** are:
+
+```jsonl
+{"id":1,"op":"help"}
+{"id":2,"op":"help","args":{"op":"preview"}}
+```
+
+`help` lists supported operations. With `args.op`, it returns the actual
+input schema; use it instead of guessing arguments from the command name.
+For a first image: use `search`, pass that result set and candidate IDs to
+`images`, then open the returned image block's **local path** in a host image
+viewer. A path alone is not a displayed image. Only after the user selects a
+candidate (or authorizes that specific review), request its exact `preview`.
+Don't send `confirm` just because you received a challenge; review the exact
+image first. Any materialization plan still needs separate approval before apply.
+
+Check both levels of each reply: `ok:false` is a request/protocol error;
+`ok:true` means a reply was delivered, **not** that the business operation
+succeeded or was approved. Read `result.isError` and the business
+`result.structuredContent.envelope` when present. Close stdin when done
+and wait for exit: temporary image files are removed on normal shutdown.
+Do not save their paths as durable references. See the
+[session wire contract](PROTOCOL.md#local-cli-session-json-lines) for the
+allowlist, error shape and lifetime rules.
 
 ## From source
 

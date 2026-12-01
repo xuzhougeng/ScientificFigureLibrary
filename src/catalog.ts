@@ -442,7 +442,7 @@ export class CatalogIndex {
         if (module.archiveAvailable && !module.archiveSha256) {
           warnings.push("归档使用旧版 Git blob SHA-1 身份；获取后会计算并锁定 SHA-256");
         }
-        const previewAvailable = await this.previewAvailable(module);
+        const previewAvailable = !request.metadataOnly && await this.previewAvailable(module);
         if ((module.primaryPreview ?? module.thumbnail) && !previewAvailable) {
           warnings.push("目录声明的预览未通过路径、SHA-256、格式或图像结构完整性校验");
         }

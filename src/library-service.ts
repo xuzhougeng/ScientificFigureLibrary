@@ -47,7 +47,7 @@ import {
   prepareTransportImage,
   singlePreviewBudget,
 } from "./transport-image.ts";
-import { assertExactTemplateSelector, exactSelectorDigest, FIGUREYA_PROVIDER_ID } from "./providers.ts";
+import { assertExactTemplateSelector, canonicalSelectorJson, exactSelectorDigest, FIGUREYA_PROVIDER_ID } from "./providers.ts";
 import {
   PERSONAL_MODULE_PROVIDER_ID,
   LOCAL_LIBRARY_PROVIDER_ID,
@@ -90,6 +90,7 @@ import {
   scopedCandidateId,
 } from "./candidate-images.ts";
 import { prepareCandidateImages, prepareCandidatePage } from "./candidate-thumbnails.ts";
+import { describeMetadata, candidateMetadata } from "./service/metadata.ts";
 import { defineCatalogListing, facet as facetCounts, type Facet } from "./catalog-listing.ts";
 import { candidateDomains, DOMAIN_IDS, type DomainId } from "./domains.ts";
 import { inPlotFamilyGroup, PLOT_FAMILY_GROUP_IDS, plotFamilyGroups, type PlotFamilyGroup } from "./plot-family-groups.ts";
@@ -123,6 +124,7 @@ const SearchInput = z.object({
     .optional(),
   limit: z.number().int().min(1).max(12).optional().default(6),
 });
+export const MetadataSearchInput = SearchInput.omit({ resultSetId: true }).strict();
 const SearchPageInput = z.object({
   resultSetId: z.string().min(1).max(256),
   cursor: z.string().min(1).max(256),
@@ -379,6 +381,8 @@ interface SearchSessionState {
 }
 
 export interface LibraryServiceOptions {
+  /** One-shot metadata consumers use the locally installed snapshot, without automatic background refresh. */
+  metadataOnly?: boolean;
   favoritesDirectory?: string;
   registry?: ProviderRegistry;
   providerSourceManager?: ProviderSourceManager;
@@ -400,7 +404,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         personalModuleRoot: options.personalModuleRoot,
         officialOpenFigure: options.officialOpenFigure,
       });
-  providerController?.officialOpenFigure?.refreshOnProcessStart();
+  if (!options.metadataOnly) providerController?.officialOpenFigure?.refreshOnProcessStart();
   const registry = options.registry ?? providerController?.registry ?? createDefaultProviderRegistry();
   const bundledPreferences = providerController?.bundledPreferences ?? (
     "applyEnabledOverrides" in registry
@@ -408,7 +412,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       : undefined
   );
   if (!providerController) await bundledPreferences?.load();
-  await loadNetworkAccess();
+  if (!options.metadataOnly) await loadNetworkAccess();
   const providerSourceManager =
     options.providerSourceManager ?? providerController?.manager ?? new ProviderSourceManager();
   const liveModuleCatalogs = () => providerController?.getModuleCatalogs();
@@ -416,7 +420,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
   const workspaceRuntime = new WorkspaceRuntime();
   const previewConfirmations = new PreviewConfirmationStore<SearchSessionState>();
   const diagnostics = new DiagnosticsManager();
-  await diagnostics.start();
+  if (!options.metadataOnly) await diagnostics.start();
   const contexts = new Map<string, CurrentLibraryContext>();
   const currentLibraries = async () => {
     const snapshot = await runtime.current();
@@ -431,11 +435,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     return context;
   };
   const customTags = new CustomTagStore(async () => (await currentLibraries()).snapshot);
-  const currentProviderContext = async (
-    sourcePackDir?: string,
-    moduleSourcePackDir?: string,
-  ) =>
-    createProviderContext(await currentLibraries(), index, {
+  const providerContextFor = (context: CurrentLibraryContext, sourcePackDir?: string, moduleSourcePackDir?: string) =>
+    createProviderContext(context, index, {
       ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
       ...(providerController?.officialOpenFigure
         ? { officialOpenFigure: providerController.officialOpenFigure }
@@ -443,6 +444,9 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       ...(sourcePackDir ? { sourcePackDir } : {}),
       ...(moduleSourcePackDir ? { moduleSourcePackDir } : {}),
     });
+
+  const currentProviderContext = async (sourcePackDir?: string, moduleSourcePackDir?: string) =>
+    providerContextFor(await currentLibraries(), sourcePackDir, moduleSourcePackDir);
 
   let providerStatusCache: {
     contextKey: string;
@@ -840,18 +844,19 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     });
   }
 
-  async function createSearchResultSet(options: {
+  type SearchOptions = {
     parsedInput: ParsedSearchInput;
     explicitlySelected: boolean;
-    correlationId: string;
-    invocationSource: "agent" | "app";
-    toolName: "figure_library_search" | "figure_library_search_page" | "figure_library_list_catalog";
     customTag?: string;
     favoriteSelector?: ExactTemplateSelector;
     catalogListing?: boolean;
-  }) {
-    const { parsedInput, explicitlySelected, correlationId, invocationSource, toolName } = options;
+  };
+  type SearchTrace = { correlationId: string; invocationSource: "agent" | "app"; toolName: "figure_library_search" | "figure_library_search_page" | "figure_library_list_catalog" };
+  async function collectSearch(options: SearchOptions, providerContext: Awaited<ReturnType<typeof currentProviderContext>>, metadataOnly = false) {
+    const { parsedInput, explicitlySelected } = options;
+    const context = providerContext.library;
     const request: SearchRequest = {
+      ...(metadataOnly && { metadataOnly: true }),
       query: parsedInput.query,
       ...(!parsedInput.browse && !options.catalogListing && { exactQuery: normalizeSearchText(parsedInput.query) }),
       dataProfile: parsedInput.dataProfile,
@@ -863,34 +868,16 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       codeStatus: parsedInput.codeStatus,
       ...(parsedInput.browse ? { browse: true } : {}),
     };
-    const context = await currentLibraries();
-    providerController?.officialOpenFigure?.maybeRefresh();
-    const providerContext = createProviderContext(context, index, {
-      ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
-      ...(providerController?.officialOpenFigure
-        ? { officialOpenFigure: providerController.officialOpenFigure }
-        : {}),
-    });
-    const queryDigest = searchQueryDigest(parsedInput);
-    const catalogRevision = await registry.catalogRevision(parsedInput.providerIds, providerContext);
-    const bindingDigest = libraryBindingDigest(context);
-    await diagnostics.record({
-      event: "search.catalog_loaded",
-      correlationId,
-      toolName,
-      invocationSource,
-      catalogRevision,
-      libraryRevision: bindingDigest,
-    });
     const searched: Array<{ providerId: string; candidates: TemplateCandidate[] }> = [];
     const providerFailures: SearchSessionState["providerFailures"] = {};
     await Promise.all(
       parsedInput.providerIds.map(async (providerId) => {
         try {
-          searched.push({
-            providerId,
-            candidates: await registry.get(providerId).search(providerContext, request),
-          });
+          const candidates = await registry.get(providerId).search(providerContext, request);
+          if (metadataOnly && candidates.some(item => item.providerId !== providerId || item.exactSelector.providerId !== providerId)) {
+            throw new Error("provider_identity_mismatch: search result is not from the requested Provider");
+          }
+          searched.push({ providerId, candidates });
         } catch (error) {
           const raw = error instanceof Error ? error.message : String(error);
           const [possibleCode] = raw.split(":", 1);
@@ -942,32 +929,45 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       throw new Error("收藏的精确版本暂不可用，来源可能已更新或停用。收藏记录已保留；可在图库中查找并收藏新版本。");
     }
     const normalized = rankProviderCandidates(matched, registry.list(), request);
-    const { resultSetId, state } = registerSearchResults({
+    return {
       input: parsedInput,
       request,
       candidates: normalized,
-      queryDigest,
-      catalogRevision,
-      libraryBindingDigest: bindingDigest,
       providerMatches,
       providerFailures,
       facets,
       ...(options.catalogListing ? { catalogListing: true } : {}),
-    }, "materialization_modes");
+    };
+  }
+
+  async function createSearchResultSet(options: SearchOptions & SearchTrace) {
+    const context = await currentLibraries();
+    providerController?.officialOpenFigure?.maybeRefresh();
+    const providerContext = providerContextFor(context);
+    const binding = {
+      queryDigest: searchQueryDigest(options.parsedInput),
+      catalogRevision: await registry.catalogRevision(options.parsedInput.providerIds, providerContext),
+      libraryBindingDigest: libraryBindingDigest(context),
+    };
+    const { correlationId, toolName, invocationSource } = options;
+    await diagnostics.record({ event: "search.catalog_loaded", correlationId, toolName, invocationSource,
+      catalogRevision: binding.catalogRevision, libraryRevision: binding.libraryBindingDigest });
+    const collected = await collectSearch(options, providerContext);
+    const { resultSetId, state } = registerSearchResults({ ...collected, ...binding }, "materialization_modes");
     await diagnostics.record({
       event: "search.matched",
       correlationId,
       resultSetId,
       toolName,
       invocationSource,
-      catalogRevision,
-      libraryRevision: bindingDigest,
-      safeMessage: `Matched ${normalized.length} candidates.`,
+      catalogRevision: binding.catalogRevision,
+      libraryRevision: binding.libraryBindingDigest,
+      safeMessage: `Matched ${collected.candidates.length} candidates.`,
     });
     return { resultSetId, state };
   }
 
-  const catalogListingSources = (state: SearchSessionState) =>
+  const catalogListingSources = (state: Pick<SearchSessionState, "input" | "providerFailures" | "providerMatches">) =>
     registry.list().map(({ providerId, sourceLabel }) => {
       const failure = state.providerFailures[providerId];
       return {
@@ -1156,6 +1156,19 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     sessionBound: true,
   } as const;
 
+  async function describeExact(providerId: string, raw: unknown, metadataOnly = false) {
+    assertExactTemplateSelector(raw);
+    if (raw.providerId !== providerId) throw new Error("providerId does not match exactSelector.providerId");
+    const context = await currentProviderContext();
+    const adapter = registry.get(providerId);
+    const resolved = await adapter.resolve(context, raw, "describe");
+    if (metadataOnly && (resolved.providerId !== providerId || canonicalSelectorJson(raw) !== canonicalSelectorJson(resolved.exactSelector))) {
+      throw new Error("Resolved selector differs from the requested provider revision");
+    }
+    const description = await adapter.describe(context, resolved, { metadataOnly });
+    return { exactSelector: raw, resolved, description };
+  }
+
   operations.define(
     "figure_library_describe",
     {
@@ -1172,15 +1185,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     },
     async ({ providerId, exactSelector: raw }): Promise<CallToolResult> => {
       try {
-        const exactSelector = raw as unknown as ExactTemplateSelector;
-        assertExactTemplateSelector(exactSelector);
-        if (exactSelector.providerId !== providerId) {
-          throw new Error("providerId does not match exactSelector.providerId");
-        }
-        const providerContext = await currentProviderContext();
-        const adapter = registry.get(providerId);
-        const resolved = await adapter.resolve(providerContext, exactSelector, "describe");
-        const description = await adapter.describe(providerContext, resolved);
+        const { exactSelector, description } = await describeExact(providerId, raw);
         return terminal(
           outcome("ok", description.code, description.summary),
           {
@@ -2317,6 +2322,29 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
   const galleryCache = createGalleryCache({ figureYa: index, modules: () => liveModuleCatalogs()?.get(PERSONAL_MODULE_PROVIDER_ID), library: async () => (await currentLibraries()).snapshot });
   return {
     operations,
+    metadata: {
+      search: (raw: unknown) => operations.run(async () => {
+        const input = MetadataSearchInput.parse(raw);
+        const providerIds = input.providerIds ?? registry.defaultProviderIds();
+        if (providerIds.some(id => !registry.list().some(descriptor => descriptor.providerId === id && descriptor.enabled !== false))) throw new Error("Unknown or disabled search Provider.");
+        const snapshot = await currentProviderContext().then(context => collectSearch({ parsedInput: { ...input, providerIds }, explicitlySelected: input.providerIds !== undefined }, context, true))
+          .catch(() => { throw new Error("The selected Provider or Library metadata is unavailable. Check the local source state."); });
+        const sources = catalogListingSources(snapshot).filter(source => source.health !== "not_selected")
+          .map(({ providerId, sourceLabel, matched, health }) => ({ providerId, sourceLabel, matched, health }));
+        return { query: input.query, total: snapshot.candidates.length, sources, candidates: snapshot.candidates.slice(0, input.limit).map(candidateMetadata) };
+      }),
+      describe: (raw: unknown) => operations.run(async () => {
+        const { providerId, exactSelector } = ProviderSelectionInput.strict().parse(raw);
+        if (providerId !== exactSelector.providerId) throw new Error("providerId does not match exactSelector.providerId");
+        try {
+          if (!registry.list().some(source => source.providerId === providerId && source.enabled !== false)) throw new Error("Provider unavailable");
+          const { resolved, description } = await describeExact(providerId, exactSelector, true);
+          return describeMetadata(resolved, description, registry.get(providerId).descriptor.sourceLabel);
+        } catch {
+          throw new Error("The exact reference is unavailable or no longer matches the selected Provider. No newer or similarly named asset was substituted.");
+        }
+      }),
+    },
     local: {
       customTags: () => operations.run(() => customTags.list()),
       setCustomTags: (raw: unknown) => operations.run(async () => {

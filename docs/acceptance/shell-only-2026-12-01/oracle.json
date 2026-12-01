@@ -1,0 +1,12 @@
+{
+  "title": "FigureYa59volcanoV2",
+  "templateId": "FigureYa59volcanoV2",
+  "application": "Compare the synthetic amber and teal panels in run 0c2ddb82.",
+  "providerId": "org.scientificfigurelibrary.local",
+  "otherProviderId": "org.figureya.module",
+  "otherTemplateId": "FigureYa59volcanoV2",
+  "kind": "local-published.v1",
+  "revisionId": "revision-1daa9807-80f2-4b1e-ac76-abb3c5843166",
+  "releaseId": "release-2c39e162-1093-444c-875b-f0e73c4b25ae",
+  "contentDigest": "7e32703e1131c8e9de37bdc368b4ed59f93aa318d8a3472254743086d2ba6122"
+}

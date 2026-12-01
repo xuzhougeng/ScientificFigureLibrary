@@ -1,5 +1,7 @@
 ---
 previous_tag: v0.8.0
+# For a GitHub-only release, uncomment the next line.
+# publish_npm: false
 previous_mcp_tools: 56
 summary_en: >
   One or two sentences covering the whole range since previous_tag, including

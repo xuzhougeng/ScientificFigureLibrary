@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parse as parseYaml } from "yaml";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -194,7 +195,9 @@ test("checkReleaseTag compares the tag with package.json without requiring git",
     await fs.writeFile(path.join(fixture, "package.json"), `${JSON.stringify({ version: "0.9.0" })}\n`);
     await fs.writeFile(path.join(fixture, ".github", "release-notes", "v0.9.0.md"), notesSource());
     const result = await checkReleaseTag({ tag: "v0.9.0", repositoryRoot: fixture, gitCheck: false });
-    assert.deepEqual(result, { tag: "v0.9.0", version: "0.9.0", sha: "", previous_tag: "v0.8.0" });
+    assert.deepEqual(result, { tag: "v0.9.0", version: "0.9.0", sha: "", previous_tag: "v0.8.0", publish_npm: true });
+    await fs.writeFile(path.join(fixture, ".github", "release-notes", "v0.9.0.md"), notesSource().replace("previous_tag:", "publish_npm: false\nprevious_tag:"));
+    assert.equal((await checkReleaseTag({ tag: "v0.9.0", repositoryRoot: fixture, gitCheck: false })).publish_npm, false);
     await fs.writeFile(path.join(fixture, "package.json"), `${JSON.stringify({ version: "0.8.0" })}\n`);
     await assert.rejects(
       () => checkReleaseTag({ tag: "v0.9.0", repositoryRoot: fixture, gitCheck: false }),
@@ -243,4 +246,23 @@ test("buildGitHubReleaseBody rejects a truncated SHA", () => {
       }),
     /40-character/,
   );
+});
+
+test("npm publication is an optional strict boolean independent of the GitHub release", async () => {
+  const withValue = (value: string) => notesSource().replace("previous_tag:", `publish_npm: ${value}\nprevious_tag:`);
+  assert.equal(parseReleaseNotesSource(notesSource(), "0.9.0").publishNpm, true);
+  assert.equal(parseReleaseNotesSource(withValue("true"), "0.9.0").publishNpm, true);
+  assert.equal(parseReleaseNotesSource(withValue("false"), "0.9.0").publishNpm, false);
+  for (const value of ['"false"', "no", "0", "null", ""]) {
+    assert.throws(() => parseReleaseNotesSource(withValue(value), "0.9.0"), /publish_npm must be a YAML boolean/);
+  }
+  const workflow = parseYaml(await fs.readFile(path.join(repositoryRoot, ".github/workflows/release.yml"), "utf8"));
+  assert.equal(workflow.jobs.validate.outputs.publish_npm, "${{ steps.check.outputs.publish_npm }}");
+  const steps = workflow.jobs.publish.steps as Array<{ name?: string; if?: string; run?: string }>;
+  const npm = steps.filter(step => /^\s*npm publish /mu.test(step.run ?? ""));
+  assert.equal(npm.length, 1);
+  assert.equal(npm[0]!.if, "${{ needs.validate.outputs.publish_npm == 'true' }}");
+  assert.equal(workflow.jobs.publish.if, undefined);
+  const upload = steps.find(step => step.run?.includes("gh release upload"));
+  assert.ok(upload && !upload.if && steps.indexOf(upload) < steps.indexOf(npm[0]!));
 });

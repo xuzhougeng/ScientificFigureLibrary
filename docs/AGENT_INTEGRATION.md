@@ -1,11 +1,11 @@
 # 外部 Agent 接入方案
 
-状态：2026-09-15，第一阶段已在开发代码中实现；未发布，真实宿主验收待完成。
+本文描述 SFL 的接入方式，不代表所有目标宿主都已通过验收。Shell CLI 从 [GitHub Release v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0) 开始提供；v0.10.0 及以前的发行版不含这些子命令。
 当前工具参数与确认契约见 [PROTOCOL](PROTOCOL.md)，安装见 [QUICKSTART](QUICKSTART.md)。
 
 ## 1. 目标与职责
 
-**SFL 是本地图片—代码知识库客户端，以 MCP 和一个核心 Skill 向外部 CLI/Desktop 提供候选图片列表及资产使用能力。**
+**SFL 是本地图片—代码知识库客户端。支持 MCP 的宿主通过 MCP 和一个核心 Skill 使用图库；只有终端的 Agent 可一次性查元数据，也可保持一个 JSON Lines 子进程来取图、确认和使用所选资产。**
 
 目标宿主包括 zcode、WorkBuddy、Claude Desktop、Codex Desktop、Wisp Science、Pi、DeepSeek Harness (dsh) 等。
 本地客户端采用 macOS 原生 SwiftUI、Windows / Linux Node 服务与本地 Web 页面，详见
@@ -17,6 +17,8 @@
 flowchart TB
     Host[外部 Agent 宿主] --> Skill[一个核心 Skill：调用指导]
     Host --> MCP[MCP：图库工具与资源]
+    Host --> CLI[无 MCP：元数据命令 / JSON Lines 会话]
+    CLI --> Core
     MCP --> Core[图库能力：检索、图片、精确身份、材料化]
     Core --> Library[用户选择的全局 Library 与 Provider]
     Host --> Native[宿主自己的图片展示与选择]
@@ -44,10 +46,28 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 | 精确看图与确认 | 复用 `figure_library_preview_exact_headless` 和 `figure_library_confirm_selection_headless` |
 | 材料化 | 复用 receipt、plan/apply、过期状态检查及重放语义 |
 | 本地客户端与内置运行时 | macOS SwiftUI、Windows Node/Web 及随包运行时已确定为下一阶段方向，尚未实现；当前插件仍需可调用的 Node.js 22+ |
-| 独立 Web 入口与 MCP App 精简 | 当前已有 MCP App 界面，尚未拆出独立网页入口或完成精简；MCP URI 不能直接充当浏览器 URL |
+| 本地 Web 与 MCP App | 本地网页由本机服务提供；MCP App 是面向支持宿主的可选候选界面。MCP URI 不能直接充当浏览器 URL |
 
 接口分别位于 [guidance.ts](../src/guidance.ts)、[candidate-images.ts](../src/candidate-images.ts)
 和 [server.ts](../src/server.ts)。服务初始化说明提示宿主先读取核心 Skill。
+
+### 只有 shell，没有 MCP
+
+命令名首选小写 `sfl`。npm 包仍是 `scientific-figure-library`，已有的同名长命令继续兼容；两者启动同一个程序，无需添加第二条 MCP 服务。不要另装名为 `sfl` 的包。
+
+先看 `sfl --help` 是否列出需要的 `search`、`describe` 或 `session`。
+缺少时按[安装说明](QUICKSTART.md#shell-only-agent)安装 GitHub Release 附带的 `scientific-figure-library-0.11.0.tgz`，不必等待或假设 npm registry 的 `latest` 已同步。不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
+
+- `search "火山图" --limit 3 --json` 适合宿主列出候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
+- `describe --ref-file "C:\SFL work\ref.json" --json` 在新的进程里按该引用读取同一精确版本。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
+- 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 包括正常零结果；2 表示命令参数、UTF-8/JSON 或引用外层格式不合法，或两处 `providerId` 不一致；1 表示输入无法读取、来源不可用或 Provider 无法解析该精确身份（包括外层合法、但来源专属的 identity 内容损坏或过期）。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
+- 以上两条一次性命令只解决**找条目、查元数据**，不接受跨进程的 `candidateId`、游标或预览凭证。不要把结构化描述当作已看图。
+
+**需要看图或写入时**，另起一个 `sfl session` 子进程，保持 stdin 打开，并在同一进程内完成这一段工作；不能反复新开 shell 来复用上次结果集。它在本机标准输入/输出上传输每行一个 JSON 对象，不启动网络监听。先发送 `{"id":1,"op":"help"}` 获取白名单，或发送 `{"id":2,"op":"help","args":{"op":"materialize-plan"}}` 获取该操作的真实参数 schema。[跨平台示例](../examples/cli-session.mjs)只演示读取，不替用户确认或应用计划。
+
+在终端只想了解用法：`sfl session --list` 直接列出操作，`sfl session --help preview` 打印对应输入 schema，均不需要手写请求帧。`status` 可查当前绑定状态（可能含本机路径），`sources` 用于查看图库来源。对本机草稿使用 `review` / `working-preview`；工作版预览不会签发已发布候选用于材料化的回执。
+
+会话回复有两层：`ok:false` 读 `error.code/message`；`ok:true` 仅表示拿到操作结果，仍需检查 `result.isError` 和 `result.structuredContent.envelope`（若存在）。图片块提供临时本机路径，需在同一文件系统内通过实际看图工具打开；不在 JSON 中传图片 base64。结束时关闭 stdin 并等待子进程退出，正常退出会清理会话图片；强杀不保证清理。浏览无需写入；确认、材料化和本地发布均须遵守[同一业务契约](PROTOCOL.md#local-cli-session-json-lines)。
 
 ## 3. 一个核心 Skill，多种加载方式
 
@@ -63,7 +83,7 @@ MCP Resources 可以传递文本或二进制内容，如何纳入模型上下文
 返回 Skill 文本不等于自动安装或激活宿主原生 Skill。
 [MCP Resources 规范](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)
 
-## 4. 宿主中的选图流程
+## 4. MCP 宿主中的选图流程
 
 1. 读取指导并检查 Library 状态；首次绑定仍按用户明确指定的目录走 Plan/Apply。
 2. Agent 根据用户需求搜索，保留 `resultSetId`、`candidateId`、`providerId` 和 `exactSelector`。

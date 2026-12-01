@@ -29,7 +29,8 @@ test("reject transitive browser/Node dependencies and inner imports of outer ada
     "app/main.ts": 'import "../src/shared.js";',
     "src/shared.ts": 'export * from "./io.ts";',
     "src/io.ts": 'import "node:fs";',
-    "src/command.ts": 'import "./mcp-adapter.ts";',
+    "src/command.ts": 'import "./mcp-adapter.ts"; import "./metadata-cli.ts";',
+    "src/metadata-cli.ts": 'import "@modelcontextprotocol/sdk/server/stdio.js";',
     "src/local/http.ts": 'import "../server.ts";',
     "src/registry.ts": 'import "@modelcontextprotocol/sdk/server/mcp.js";',
     "src/foo.ts": 'import "../app/main.ts"; import "../scripts/build.mjs";',
@@ -38,6 +39,7 @@ test("reject transitive browser/Node dependencies and inner imports of outer ada
   for (const expected of [
     "app/main.ts -> src/shared.ts -> src/io.ts -> node:fs",
     "src/command.ts -> src/mcp-adapter.ts", "src/local/http.ts -> src/server.ts",
+    "src/command.ts -> src/metadata-cli.ts", "src/metadata-cli.ts -> @modelcontextprotocol/sdk/server/stdio.js",
     "src/registry.ts -> @modelcontextprotocol/sdk/server/mcp.js",
     "src/foo.ts -> app/main.ts", "src/foo.ts -> scripts/build.mjs",
   ]) assert.ok(errors.some(message => message.endsWith(expected)), expected);

@@ -297,6 +297,8 @@ export interface FigureYaCatalog {
 }
 
 export interface SearchRequest {
+  /** Internal: metadata-only clients never request preview availability checks or binary delivery. */
+  metadataOnly?: true;
   query: string;
   /** Internal literal lookup for ordinary searches, before typo/synonym expansion.
    * Publication similarity and unfiltered catalog browsing do not set this. */

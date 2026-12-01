@@ -968,7 +968,7 @@ export class ModuleCatalogIndex {
           this.catalogSha256,
           "template",
         );
-        const [previewAvailable, searchPreviewAvailable] = await Promise.all([
+        const [previewAvailable, searchPreviewAvailable] = request.metadataOnly ? [false, false] : await Promise.all([
           this.primaryPreviewAvailable(module),
           this.thumbnailAvailable(module),
         ]);

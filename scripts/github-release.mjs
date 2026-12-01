@@ -140,6 +140,8 @@ export function parseReleaseNotesSource(markdown, version) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("release notes front matter must be a mapping");
   }
+  const publishNpm = Object.hasOwn(data, "publish_npm") ? data.publish_npm : true;
+  if (typeof publishNpm !== "boolean") throw new Error("release notes publish_npm must be a YAML boolean (true or false)");
   const previousTag = String(data.previous_tag ?? "").trim();
   if (!RELEASE_TAG.test(previousTag)) {
     throw new Error("release notes previous_tag must be a stable tag like v0.8.0");
@@ -177,6 +179,7 @@ export function parseReleaseNotesSource(markdown, version) {
   }
   return {
     previousTag,
+    publishNpm,
     summaryEn,
     summaryZh,
     previousMcpTools,
@@ -462,7 +465,7 @@ export async function checkReleaseTag({
       throw new Error(`previous_tag ${notes.previousTag} is not a git tag in this repository`);
     }
   }
-  const outputs = { tag: `v${version}`, version, sha, previous_tag: notes.previousTag };
+  const outputs = { tag: `v${version}`, version, sha, previous_tag: notes.previousTag, publish_npm: notes.publishNpm };
   if (githubOutput) await writeGithubOutput(outputs);
   return outputs;
 }

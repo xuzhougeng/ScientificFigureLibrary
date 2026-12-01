@@ -3,11 +3,58 @@ name: figure-library
 description: Search, browse, select, import, review, publish, and materialize reusable scientific-figure assets through Scientific Figure Library. Use for finding plotting references or managing the shared figure library; the host executes project tasks.
 ---
 
-# Scientific Figure Library 0.10.0
+# Scientific Figure Library 0.11.0
 
 Use the connected SFL tools and one user-selected global Library. The MCP App
 is optional: ordinary MCP tools can supply guidance, candidate thumbnails,
 pagination, exact previews, and materialization without loading App HTML.
+
+**Shell only, metadata needed:** use the lowercase `sfl` executable supplied
+by the `scientific-figure-library` package. The long command name remains
+compatible; do not install a separate `sfl` npm package. The first release
+with these commands is [v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0).
+If they are missing, install the npm tarball from that GitHub Release rather
+than assuming the npm registry's latest version includes them. Check `sfl --help`. Run
+`sfl search "QUERY" --limit 3 --json` to find metadata.
+Parse the successful JSON from stdout: a search has `candidates` (possibly
+empty); describe returns `item`. Exit 2 means bad arguments, UTF-8/JSON or
+ref envelope (including mismatched provider IDs). Exit 1 means input/source
+unavailable or the provider cannot resolve the exact identity, including
+malformed or stale provider-specific identity data. Read `error.code` and `error.message`
+from the JSON on stdout, not from stderr (extra diagnostics only); never
+treat failure as no matches. For a candidate you need to inspect, pass **only its complete `ref` object**
+(`providerId` and unchanged `exactSelector`) as UTF-8 JSON to
+`sfl describe --ref-file - --json` on stdin, or use
+`--ref-file "path to ref.json"`. Do not reconstruct identity from a title,
+rank or template ID. Literal match evidence quotes catalog text; inferred
+evidence is a retrieval explanation, not a quotation or validation result.
+These two one-shot commands do not display or confirm an exact image, grant
+permission to materialize, or run code.
+
+**Shell only, images or approved local operations needed:** if the binary
+lists `session`, keep **one** `sfl session` child alive
+with a host-side driver. Send one JSON object per line to stdin and read one
+reply per line; do not start a new command for each step. Ask
+`{"id":1,"op":"help"}` what this build supports and
+`{"id":2,"op":"help","args":{"op":"preview"}}` for actual inputs.
+Outside the session, use `session --list` and `session --help <op>` for
+the same discovery without opening stdin.
+`ok:false` is a request error. For business operations, even with `ok:true`,
+inspect `result.isError` and the terminal `result.structuredContent.envelope`
+when present. A confirmation-required result is not an applied write.
+
+Use `search` → `images` to present candidates. Open the returned image
+block's local `path` using the host's image tool; receiving a path isn't
+seeing the image. Keep the result set and exact selector. Once a specific
+selection or delegation exists, request its exact `preview`, review the
+actual image, **then** `confirm`. Show the materialization plan, destination
+and network policy before an approved apply. Never auto-confirm or auto-apply
+just because a challenge, receipt or digest is present. Local import and
+publish likewise need their own plan/approval; they do not publish to GitHub.
+Close stdin after the work and wait for exit. Temporary images disappear on
+normal shutdown. Don't carry transient IDs, cursors, challenges or receipts
+between processes. If the host cannot keep a child alive or open its images,
+use the local app or an MCP-capable host instead of claiming visual review.
 
 For network problems, use `figure_library_network_status` to inspect this MCP
 process's same-user/machine loopback HTTP proxy setting and

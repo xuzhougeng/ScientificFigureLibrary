@@ -1,5 +1,80 @@
 # Scientific Figure Library protocol
 
+## One-shot shell adapter (introduced in v0.11.0)
+
+The shell CLI first ships in [v0.11.0](https://github.com/xuzhougeng/ScientificFigureLibrary/releases/tag/v0.11.0), not in v0.10.0 or earlier releases.
+The preferred executable is `sfl` (lowercase) from the
+`scientific-figure-library` package; the long executable name
+`scientific-figure-library` is retained for compatibility. With no arguments
+either name still speaks stdio MCP. The separate
+`search` and `describe` subcommands emit metadata JSON (not MCP envelopes).
+See the [shell CLI contract and installation examples](QUICKSTART.md#shell-only-agent).
+Only the complete provider-qualified `ref` travels between processes. It
+identifies an asset version, not a displayed image, user choice or receipt.
+A failed exact lookup must never resolve to a namesake or the current head.
+
+## Local CLI session (JSON Lines)
+
+The explicit `sfl session` subcommand is a local,
+stateful adapter for clients that can drive a child process but cannot use MCP.
+It does not open a network listener or change the default stdio MCP entrypoint.
+The one-shot metadata commands above are unchanged and do not use this envelope.
+
+**Framing and discovery.** Send one UTF-8 JSON object per line to stdin, at most
+8 MiB per line. Each request has a required `id` (nonblank string of at most
+128 UTF-16 code units, or a nonnegative safe integer), required `op`, and optional object `args` (default
+`{}`). Read one JSON line from stdout per request; keep stderr separate. The
+`id` correlates a response, not a business `operationId`, confirmation or
+replay key. Start with `{"id":1,"op":"help"}`; the reply's `result.operations`
+lists the allowed operations. Send `{"id":2,"op":"help","args":{"op":"preview"}}`
+for its description and `inputSchema`. Discover argument names this way rather
+than mapping arbitrary MCP tool names onto the shell adapter. Outside a
+session, `session --list` and `session --help <op>` print these same
+discovery results directly as JSON and exit; no request framing is needed.
+
+| Purpose | Session operations (besides `help`) |
+| --- | --- |
+| Guidance, binding status and discovery | `skill`, `status`, `sources`, `search`, `page`, `catalog`, `describe`, `history` |
+| Show candidates, exact review and task handoff | `images`, `preview`, `confirm`, `plot-task` |
+| Inspect a local Working Revision | `review`, `working-preview` |
+| Prepare / apply an approved local operation | `materialize-plan`, `materialize-apply`, `import-plan`, `import-apply`, `publish-plan`, `publish-apply` |
+
+**Responses.** Discovery returns `{id, ok:true, result:…}` with the discovery
+data directly in `result`. For a business call, `result` carries the service's
+`structuredContent`, `content` and, when present, `isError`. A text block has
+`type:"text"` and `text`; an image block has `type:"image"`, `mimeType` and
+`path` to a file in the process's temporary session directory instead of
+base64 bytes. Component-only MCP `_meta` is not forwarded. An invalid request
+or dispatch failure returns `{id, ok:false, error:{code,message}}`, not a
+business result (`id:null` if no valid request ID was recovered).
+**Never treat `ok:true` as business success:** check
+`result.isError` and the terminal `result.structuredContent.envelope`
+(`outcome`, `code`, `nextAction`) when present; blocked, conflicting or
+confirmation-required actions are not successful writes.
+
+**Authority and lifetime.** Keep the child alive while using its result set,
+cursor, challenge, preview receipt and pending plan. Open temporary images in
+the host viewer before reporting they were inspected. After the user selects
+the exact candidate or specifically delegates review, use `preview` with
+the unchanged provider/selector and result set. `confirm` consumes the
+single-use challenge only after the exact headless review; a candidate
+thumbnail or returned path is not confirmation. A receipt permits planning,
+not applying. Present the plan (including target and network policy), get
+approval, then apply with its exact digest, required expected identity/target
+and business operation ID. The same Plan/Apply rules hold for importing and
+publishing. For a local draft, `review` opens its review state and
+`working-preview` displays the specified working revision; neither is a
+substitute for a published candidate's exact preview/receipt.
+`publish-apply` publishes an immutable **local** release, not a
+GitHub PR or remote release. No operation executes plotting code.
+
+Close stdin (EOF) and wait for the child at the end. Normal shutdown removes
+the session's temporary images; forced termination may leave them behind.
+The adapter limits temporary images to 1,024 files / 128 MiB per session;
+if the budget is exhausted, don't move an old receipt to a fresh session.
+Neither paths nor credentials from an old session reauthorize another session.
+See the [driver example and quickstart](QUICKSTART.md#persistent-cli-session).
+
 ## 0.9.1 network and MCP update status
 
 The local Settings page saves one machine/user `network-access.json`. An already-running
@@ -1229,10 +1304,10 @@ and the Wisp update feed, then uploads them to the GitHub Release. See
 
 The four host archives are:
 
-- `scientific-figure-library-wisp-0.10.0.zip` — install from Wisp **Settings → Plugins**
-- `scientific-figure-library-codex-0.10.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
-- `scientific-figure-library-claude-0.10.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
-- `scientific-figure-library-cursor-0.10.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-wisp-0.11.0.zip` — install from Wisp **Settings → Plugins**
+- `scientific-figure-library-codex-0.11.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
+- `scientific-figure-library-claude-0.11.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-cursor-0.11.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
 
 Each package uses its Host's plugin-root contract. Codex resolves `cwd: "."`
 from the installed plugin root, Claude expands `${CLAUDE_PLUGIN_ROOT}`, Cursor
@@ -1252,14 +1327,19 @@ pre-release field acceptance from an arbitrary project directory.
 The MCP App may request `fullscreen` or `pip` if the Host lists those modes in
 `availableDisplayModes`. Codex has no docked-sidebar display mode.
 
-Build a standalone npm package:
+For installation from the GitHub Release tarball, follow the
+[shell quickstart](QUICKSTART.md#shell-only-agent). To build the same package
+from a checkout instead:
 
 ```bash
 npm run package:npm
-npm install --global ./release/scientific-figure-library-0.10.0.tgz
+npm install --global ./release/scientific-figure-library-0.11.0.tgz
 ```
 
-Use `scientific-figure-library` as the MCP command after installation.
+For a new MCP configuration with v0.11.0 or later, use `sfl` as the command (no
+arguments). An existing configuration using `scientific-figure-library`
+continues to work as is. The shorter command does not change the package,
+the registered server name, or the protocol.
 
 Pi loads Skill and MCP from that npm package:
 
@@ -1314,7 +1394,7 @@ npm run package:source-pack -- \
 
 The helper verifies selected ZIP identities and caps a transport pack at 200
 MiB. Extract the resulting
-`release/figure-library-source-pack-volcano-0.10.0.zip` before use.
+`release/figure-library-source-pack-volcano-0.11.0.zip` before use.
 
 ## Catalog development
 
@@ -1353,7 +1433,7 @@ and exact inventory before atomically replacing `assets/community`. The source
 checkout and target must be separate directory trees. Packaging has an
 additional final-release gate that requires the three reviewed 1.0.0 seed
 releases; the empty bootstrap snapshot is valid for development tests but
-cannot be packaged as the 0.10.0 release.
+cannot be packaged as the 0.11.0 release.
 
 ## Markdown descriptions and bundled Skills
 
