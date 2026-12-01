@@ -91,6 +91,16 @@ test("actual local entrypoint keeps the latest search, distinguishes an empty re
     fail = false; byId("retry-gallery").click(); await tick();
     assert.equal(calls.at(-1)?.query, "retry this");
     byId("reset-gallery").click(); await tick();
+    assert.equal(query.value, "retry this");
+    assert.equal(document.activeElement, query);
+    const data = byId("search-data") as HTMLInputElement;
+    data.value = "group"; submit("retry this"); await tick();
+    assert.equal(byId("reset-gallery").textContent, "清除筛选，保留关键词");
+    byId("reset-gallery").click(); await tick();
+    assert.equal(query.value, "retry this");
+    assert.equal(data.value, "");
+    assert.equal(calls.at(-1)?.query, "retry this");
+    byId("browse-all").click(); await tick();
     assert.equal(query.value, "");
     assert.equal(byId("empty-import").hidden, false);
     assert.equal(byId("gallery-error").hidden, true);

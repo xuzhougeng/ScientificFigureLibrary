@@ -1220,7 +1220,7 @@ test("Local titles use readable English subtitles and technical states are folde
   item.title = "转录因子基序富集注释热图"; item.titleEn = "Annotated TF Motif Enrichment Heatmap";
   item.warnings = ["synthetic_values", "upstream_not_run"];
   const cards = document.createElement("div"), empty = document.createElement("div");
-  const result = { candidates: [item], resultSetId: "bilingual-result" } as SearchResult;
+  const result = { ...searchResult([item]), resultSetId: "bilingual-result" };
   renderCandidateCards({ document, cards, empty, result, onDetail() {} });
   assert.equal(cards.querySelector(".module-title-en")?.textContent, item.titleEn);
   assert.doesNotMatch(cards.textContent ?? "", /synthetic_values|upstream_not_run/);
@@ -1236,4 +1236,17 @@ test("Local titles use readable English subtitles and technical states are folde
   item.titleEn = item.title;
   renderCandidateCards({ document, cards, empty, result, onDetail() {} });
   assert.equal(cards.querySelector(".module-title-en"), null);
+});
+
+test("browsing shows human-readable card labels without a meaningless search score", () => {
+  const window = createTestWindow();
+  const document = window.document;
+  const cards = document.createElement("section"), empty = document.createElement("div");
+  const result = searchResult([candidate("org.figureya.module", "bar", "ready")]);
+  for (const query of ["", "bar"]) {
+    renderCandidateCards({ document, cards, empty, result: { ...result, query }, onDetail() {} });
+    assert.match(cards.textContent ?? "", /绘图模板/u);
+    assert.doesNotMatch(cards.textContent ?? "", /plot_template/u);
+    assert.equal(Boolean(cards.querySelector(".score")), Boolean(query));
+  }
 });

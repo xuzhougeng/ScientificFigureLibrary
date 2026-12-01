@@ -8,7 +8,7 @@
     <div class="sidebar-bottom"><span class="connection-dot"></span><span id="connection-state">正在连接本地服务</span><p>图片和代码留在你指定的图库中。</p></div>
   </aside>
   <main class="local-main">
-    <header class="local-header"><div><p class="eyebrow">YOUR VISUAL KNOWLEDGE, CONNECTED.</p><h1 id="page-title">图库</h1></div></header>
+    <header class="local-header"><div><h1 id="page-title">图库</h1></div></header>
     <div id="notice" class="local-toast" role="status" aria-live="polite" hidden>
       <p id="notice-message"></p>
       <div class="notice-actions">
@@ -21,7 +21,7 @@
       <a id="update-banner-release" target="_blank" rel="noopener noreferrer">查看更新</a>
       <button type="button" id="dismiss-update" class="quiet" aria-label="暂时关闭更新提示">稍后</button>
     </section>
-    <section id="setup-banner" class="setup-banner" hidden><strong>欢迎建立你的本地知识库</strong><p>先选择图库存储位置与工作区，之后可跨项目复用。</p><button data-page="settings">设置本机目录</button></section>
+    <section id="setup-banner" class="setup-banner" hidden><strong>尚未设置本机图库</strong><p>选择用于保存参考图和草稿的目录。已填写的表单在切换页面时会保留。</p><button data-page="settings">设置图库位置</button></section>
     <section id="favorites-page" class="local-page" hidden>
       <p class="gallery-help">在图库中点击星标，保存常用的模板版本。收藏会保留在本机，重启后仍可查看。</p>
       <label for="favorites-query">搜索收藏</label><input id="favorites-query" type="search" placeholder="按名称、来源或用途搜索收藏">
@@ -41,31 +41,32 @@
       <nav class="pagination gallery-pagination" id="local-pagination-top" hidden aria-label="图库分页"><button type="button" class="page-previous" disabled>上一页</button><span class="page-label"></span><button type="button" class="page-next" disabled>下一页</button></nav>
       <div id="gallery-loading" class="gallery-sync" role="status" aria-live="polite"><div class="gallery-sync-spinner" aria-hidden="true"></div><p>正在同步图库…</p></div>
       <div id="gallery-error" class="gallery-error" hidden><span role="status" id="gallery-error-message"></span><button type="button" id="retry-gallery" class="quiet">重试</button></div>
-      <div id="empty" class="local-empty" hidden><h3 id="empty-heading"></h3><button type="button" id="reset-gallery" class="quiet" hidden>清除条件，查看全部</button><button type="button" id="empty-import" data-page="import" hidden>创建参考图</button></div>
+      <div id="empty" class="local-empty" hidden><h3 id="empty-heading"></h3><button type="button" id="reset-gallery" class="quiet" hidden>修改关键词</button><button type="button" id="browse-all" class="quiet" hidden>查看全部参考图</button><button type="button" id="empty-import" data-page="import" hidden>创建参考图</button></div>
       <section id="cards" class="cards" aria-label="候选图片"></section>
       <div id="selection-bar" class="local-selection" hidden><span id="selection-count" role="status"></span><div class="selection-actions"><button type="button" id="clear-selection" class="quiet">取消选择</button><button type="button" id="copy-selection">复制绘图提示词</button></div></div>
       <nav class="pagination gallery-pagination" id="local-pagination" hidden aria-label="图库分页"><button type="button" class="page-previous" disabled>上一页</button><span class="page-label"></span><button type="button" class="page-next" disabled>下一页</button></nav>
     </section>
-    <section id="library-page" class="local-page" hidden><div class="section-heading"><p>这里是你自己的图片与代码。草稿与已发布版本分别管理，与外部图库分开。</p><div class="library-toolbar"><div class="library-view-switch" role="group" aria-label="我的图库显示方式"><button type="button" id="library-gallery" aria-pressed="true">Gallery</button><button type="button" id="library-list" aria-pressed="false">List</button></div><button data-page="import">创建参考图</button></div></div><label>自定义标签<select id="library-custom-tag"><option value="">全部自定义标签</option></select></label><div id="library-items" class="library-items"></div></section>
+    <section id="library-page" class="local-page" hidden><div class="section-heading"><p>这里是你自己的图片与代码。草稿与已发布版本分别管理，与外部图库分开。</p><div class="library-toolbar"><div class="library-view-switch" role="group" aria-label="我的图库显示方式"><button type="button" id="library-gallery" aria-pressed="true">卡片</button><button type="button" id="library-list" aria-pressed="false">列表</button></div><button data-page="import">创建参考图</button></div></div><label>自定义标签<select id="library-custom-tag"><option value="">全部自定义标签</option></select></label><div id="library-items" class="library-items"></div></section>
     <section id="import-page" class="local-page" hidden>
       <form id="import-form" class="local-form">
-        <p>将一张参考图及相关代码收入「我的图库」。文件只会保存和校验，不会执行。</p>
-        <label>名称<input name="title" required maxlength="500" placeholder="例如：单细胞分组比例图"></label>
+        <p id="import-mode">先选一张图，可附上对应代码。保存后是草稿，不会执行代码。</p><button type="button" id="cancel-import-edit" class="quiet" hidden>取消更新</button>
         <label>图片<input name="image" type="file" accept=".png,.jpg,.jpeg,.webp" required></label>
+        <label>名称<input name="title" required maxlength="500" placeholder="默认使用图片文件名，可修改"></label>
         <label>对应代码（可选）<input name="code" type="file" accept=".R,.r,.py,.txt"></label>
-        <div class="form-row"><label>语言<select name="language"><option>R</option><option>Python</option></select></label><label>许可证或使用范围<input name="license" required value="仅供本地参考"></label></div>
+        <div class="form-row"><label hidden>代码语言<select name="language"><option value="">未指定</option><option>R</option><option>Python</option></select></label><label>许可证或使用范围<input name="license" required value="仅供本地参考"></label></div>
         <label>图片说明<textarea name="description" rows="3" placeholder="图中展示什么，包含哪些视觉编码"></textarea></label>
         <label>适用场景<textarea name="application" rows="3" required placeholder="什么问题、什么研究场景适合使用这张图"></textarea></label>
         <label>数据要求<textarea name="dataProfile" rows="2" placeholder="所需列名、数据形状和含义"></textarea></label>
         <label>标签<input name="tags" placeholder="逗号分隔，例如：单细胞, 比例, 柱状图"></label>
         <label class="checkbox"><input name="confirmed" type="checkbox" required>确认这是一份完整的图片资产；如附代码，由我提供并确认与图片关联。执行与科学验证状态记为未验证。</label>
-        <button type="submit">预览导入计划</button>
+        <button type="submit">检查草稿</button>
       </form>
     </section>
     <section id="galleries-page" class="local-page" hidden>
       <section class="settings-card"><h2>连接外部图库</h2>
         <p>这里管理 FigureYa、Open Figure、社区图库和你添加的已签名图库。它们与「我的图库」分开；本机已发布的资产请到「我的图库」查看。</p>
         <div id="provider-list"></div>
+        <details><summary>添加其他图库</summary>
         <form id="add-provider-form" class="local-form">
           <h3>添加图库</h3>
           <p>向图库作者索取下面三份信息。公钥必须单独拿到，不要从清单文件里抄。提交后先预览计划，确认才会写入。</p>
@@ -74,7 +75,7 @@
           <label>Ed25519 公钥（base64）<input id="add-provider-key" required autocomplete="off" placeholder="作者单独提供的 32 字节公钥"><small>用于校验清单签名。不要使用清单或网页里附带的其他密钥。</small></label>
           <label class="checkbox"><input id="add-provider-default-search" type="checkbox">加入默认搜索<small>建议先添加并确认能用，再打开。未勾选时只能在来源筛选里显式选择。</small></label>
           <button type="submit">检查信息并预览添加计划</button>
-        </form>
+        </form></details>
       </section>
     </section>
     <section id="integrations-page" class="local-page" hidden>
@@ -91,7 +92,9 @@
         <button type="button" id="check-updates">检查更新</button>
         <a id="update-release" target="_blank" rel="noopener noreferrer" hidden>查看发布页面</a>
       </section>
-      <div class="settings-grid"><section class="settings-card"><h2>本机目录</h2><p>图片、代码及参考缓存统一保存在图库存储位置下，跨项目复用。请使用绝对路径。</p><form id="binding-form" class="local-form"><label>图库存储位置<input id="library-directory" required placeholder="例如：D:\ScientificFigures"></label><label>本地工作区<input id="workspace-directory" required placeholder="例如：D:\ScientificFigureWorkspace"></label><button type="submit">检查并确认目录</button></form></section>
+      <div class="settings-grid"><section class="settings-card"><h2>本机目录</h2>
+        <form id="library-binding-form" class="local-form"><label>图库存储位置<small>保存图片、代码和版本，所有项目共用。</small><span class="path-picker"><input id="library-directory" required placeholder="选择文件夹或输入绝对路径"><button type="button" id="pick-library-directory" class="quiet">选择文件夹</button></span></label><p id="library-binding-state" role="status"></p><button type="submit" hidden>检查图库位置</button></form>
+        <form id="workspace-binding-form" class="local-form"><label>本地工作区<small>存放工作区资料，与图库分开设置。</small><span class="path-picker"><input id="workspace-directory" required placeholder="选择文件夹或输入绝对路径"><button type="button" id="pick-workspace-directory" class="quiet">选择文件夹</button></span></label><p id="workspace-binding-state" role="status"></p><button type="submit" hidden>检查工作区位置</button></form></section>
       <section class="settings-card"><h2>系统代理</h2>
         <label class="checkbox"><input id="use-system-proxy" type="checkbox">通过本机代理访问 GitHub</label>
         <label id="proxy-address" hidden>代理地址（留空自动检测）<input id="https-proxy" placeholder="例如 http://127.0.0.1:7897"></label>
@@ -109,7 +112,7 @@
       <button id="shutdown" class="quiet" hidden>退出本地客户端</button>
     </section>
   </main>
-  <dialog id="plan-dialog" class="local-dialog"><form method="dialog"><button class="dialog-close" aria-label="关闭计划">×</button></form><h2 id="plan-title">确认操作</h2><div id="plan-summary"></div><details><summary>查看完整计划与校验信息</summary><pre id="plan-json"></pre></details><div class="dialog-actions"><button id="plan-cancel" class="quiet">取消</button><button id="plan-apply">确认执行</button></div></dialog>
+  <dialog id="plan-dialog" class="local-dialog"><form method="dialog"><button class="dialog-close" aria-label="关闭计划">×</button></form><h2 id="plan-title">确认操作</h2><div id="plan-summary"></div><details><summary>查看完整计划与校验信息</summary><pre id="plan-json"></pre></details><div class="dialog-actions"><p id="plan-feedback" role="status" aria-live="polite"></p><button id="plan-cancel" class="quiet">取消</button><button id="plan-apply">确认执行</button></div></dialog>
   <dialog id="materialize-dialog" class="local-dialog"><form id="materialize-form" class="local-form"><h2>将模板保存到项目</h2><p>保存原始图片、代码和版本记录；不会执行代码。</p><label>项目中的目标父目录<span class="path-picker"><input id="materialize-directory" required placeholder="选择或填写绝对路径"><button type="button" id="pick-materialize-directory" class="quiet">选择目录</button></span></label><label class="checkbox"><input id="allow-network" type="checkbox" checked>从 GitHub 下载该模板的固定版本（不会下载整个图库）</label><div class="dialog-actions"><button type="button" id="materialize-cancel" class="quiet">取消</button><button type="submit">生成保存计划</button></div></form></dialog>
   <script type="module" src="/local/main.ts"></script>
 </body></html>

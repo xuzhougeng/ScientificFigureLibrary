@@ -162,7 +162,7 @@ an admin override only; daily use does not need it.
 **In the local Web client:** open **图库**, search, or expand **筛选** to
 combine source, domain and figure type. Custom tags appear after you create
 one; data features refine a keyword search. **清除筛选** keeps the search
-text. A no-match result offers **清除条件，查看全部**; a failed request offers
+text. With no matches, remove filters without losing the query, edit the keywords, or explicitly choose **查看全部参考图** to start over; a failed request offers
 **重试** without clearing the inputs. Click an image for details, or click
 titles to select up to 12 references across pages for copying prompts.
 **取消选择** clears that selection; the star is a separate, persistent favorite.

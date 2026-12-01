@@ -11,7 +11,6 @@ body.local-client { min-width: 320px; background: #f6f7f4; color: #23382d; color
 .local-main { margin-left: 232px; max-width: 1680px; padding: 36px clamp(24px, 3.2vw, 56px) 64px; }
 .local-header { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 32px; }
 .local-header h1 { margin: 6px 0 0; font-size: clamp(26px, 2.2vw, 34px); line-height: 1.3; letter-spacing: -.02em; font-weight: 650; }
-.local-header .eyebrow { color: #73856f; font-size: 11px; line-height: 1.5; letter-spacing: 1.4px; }
 .local-client button { width: auto; margin-top: 0; flex: 0 0 auto; cursor: pointer; border: 1px solid #246c4e; background: #246c4e; color: #fff; padding: 10px 17px; border-radius: 7px; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.5; transition: background .15s; }
 .local-client button:hover { filter: brightness(.96); }
 .local-client button:disabled { opacity: .45; cursor: default; }
@@ -146,7 +145,10 @@ html.dialog-open .local-main { overflow: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 .local-header > div { flex: 1; min-width: 0; }
-.local-client .card .preview-button { width: 100%; }
+.local-client .card .preview-button { width: 100%; padding: 0; }
+.local-client .card .candidate-title { padding: 0; text-align: start; line-height: inherit; font: inherit; }
+.local-client .card .favorite-toggle { min-width: 36px; min-height: 36px; margin-inline-start: 4px; padding: 3px; vertical-align: middle; font-size: 20px; }
+.local-client .card .favorite-toggle[aria-pressed="true"] { color: #885a00; background: #fff3c7; }
 
 #integrations-page > .settings-card, #galleries-page > .settings-card { margin-top: 20px; }
 .integration-code { margin: 18px 0; }

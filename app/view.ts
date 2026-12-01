@@ -101,6 +101,11 @@ function firstProseParagraph(value: string) {
   return markdownPlainText(formatCatalogProse(value).split(/\n\s*\n/u)[0] ?? "");
 }
 
+function candidateLabels(candidate: Candidate) {
+  const kind = candidate.assetKind === "plot_template" ? "绘图模板" : candidate.assetKind === "visual_reference" ? "图片参考" : "";
+  return [kind, candidate.language, candidate.plotFamily].filter(value => value && value !== "none" && value !== "unknown");
+}
+
 function cardContext(candidate: Candidate) {
   const scientificQuestion = markdownPlainText(candidate.scientificQuestion ?? "");
   if (scientificQuestion) return { label: "科学问题", text: scientificQuestion };
@@ -272,13 +277,13 @@ export function renderCandidateCards(options: {
         candidate.sourceLabel,
       ),
     );
-    const score = element(document, "span", "score", `匹配度 ${candidate.retrievalScore}`);
-    score.title = "仅表示检索相关性，不代表科学质量";
-    score.setAttribute(
-      "aria-label",
-      `匹配度 ${candidate.retrievalScore}；仅表示检索相关性，不代表科学质量`,
-    );
-    top.append(heading, score);
+    top.append(heading);
+    if (result.query.trim()) {
+      const score = element(document, "span", "score", `匹配度 ${candidate.retrievalScore}`);
+      score.title = "仅表示检索相关性，不代表科学质量";
+      score.setAttribute("aria-label", `匹配度 ${candidate.retrievalScore}；仅表示检索相关性，不代表科学质量`);
+      top.append(score);
+    }
     if (candidate.matchKind) {
       top.append(element(document, "span", "chip", candidate.matchKind === "identity" ? "身份字段匹配（待确认）" : "相似候选（待确认）"));
     }
@@ -293,7 +298,7 @@ export function renderCandidateCards(options: {
       contextNode,
     );
 
-    const tags = [candidate.assetKind, candidate.language, candidate.plotFamily].filter(Boolean);
+    const tags = candidateLabels(candidate);
     if (tags.length) content.append(chips(document, tags, 6));
 
     const status = cardStatus(candidate);
@@ -472,7 +477,7 @@ export function openCandidateDetail(options: {
     question.append(renderMarkdown(document, candidate.scientificQuestion, options.onOpenLink));
     descriptionSection.prepend(question);
   }
-  metadata.append(chips(document, [candidate.assetKind, candidate.language, candidate.plotFamily].filter(Boolean), 3));
+  metadata.append(chips(document, candidateLabels(candidate), 3));
   const scenario = element(document, "section", "detail-section");
   scenario.append(element(document, "h3", "detail-section-title", "应用场景"));
   scenario.append(renderMarkdown(document, formatCatalogProse(projection.application || "未单独记录。"), options.onOpenLink));
