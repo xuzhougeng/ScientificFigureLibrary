@@ -166,6 +166,9 @@ text. With no matches, remove filters without losing the query, edit the keyword
 **重试** without clearing the inputs. Click an image for details, or click
 titles to select up to 12 references across pages for copying prompts.
 **取消选择** clears that selection; the star is a separate, persistent favorite.
+If you know the title, English title or template ID, enter it in full. Exact name
+matches precede related figures within the selected sources and filters; shared
+titles do not merge entries from different providers.
 
 **In an agent host:**
 

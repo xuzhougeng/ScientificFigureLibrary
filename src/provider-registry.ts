@@ -333,7 +333,8 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
         evidence: scoreSearchableTemplate(
           {
             templateId: item.templateId,
-            title: [item.title, item.titleEn].filter(Boolean).join(" "),
+            title: item.title,
+            titleEn: item.titleEn,
             opaqueTemplateId: true,
             ...resolveFigureDescription(item.description, item.application),
             visualProfile: item.visualProfile,

@@ -298,6 +298,9 @@ export interface FigureYaCatalog {
 
 export interface SearchRequest {
   query: string;
+  /** Internal literal lookup for ordinary searches, before typo/synonym expansion.
+   * Publication similarity and unfiltered catalog browsing do not set this. */
+  exactQuery?: string;
   dataProfile?: string;
   visualProfile?: string;
   assetKind?: AssetKind;

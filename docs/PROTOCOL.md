@@ -681,7 +681,11 @@ an image is not proof the user saw it on their screen.
 
 ### Catalog listing for semantic selection
 
-Search ranking is lexical. A bilingual vocabulary
+Ordinary keyword searches put a complete title (including an English title)
+or template ID match ahead of merely related candidates, **within the selected
+providers and filters**. This compares normalized text, not aliases or
+typo-corrected text. It does not select a version, grant confirmation or change
+publication similarity scoring. For other queries, ranking is lexical. A bilingual vocabulary
 ([search-vocabulary.ts](../src/search-vocabulary.ts)) covers common figure names
 and research fields: a query that names one ("山峦图", "ridgeline") also searches
 its other names, and the concept's figure-type group and domain are matched

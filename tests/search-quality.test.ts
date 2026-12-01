@@ -143,6 +143,21 @@ test("cross-provider ranking uses score, configured provider order and template 
   ];
   const summarize = (ranked: typeof hits) => ranked.map(({ templateId, retrievalScore }) => [templateId, retrievalScore]);
   assert.deepEqual(summarize(rankProviderCandidates(hits, providers)), [["w", 100], ["v", 67], ["y", 67], ["u", 67]]);
-  assert.deepEqual(summarize(rankProviderCandidates(hits, providers, true)), [["v", 1], ["y", 1], ["u", 1], ["w", 1]]);
+  assert.deepEqual(summarize(rankProviderCandidates(hits, providers, { browse: true })), [["v", 1], ["y", 1], ["u", 1], ["w", 1]]);
   assert.deepEqual(rankProviderCandidates([], providers), []);
+});
+
+test("literal lookup changes only the exact tier, never the similarity-only or prefix ranking", () => {
+  const providers = [{ providerId: "a" }, { providerId: "b" }];
+  const hits = [
+    { providerId: "b", templateId: "partial", title: "UX-示例点图 plus", retrievalScore: 50 },
+    { providerId: "b", templateId: "bilingual", title: "Another title", titleEn: "UX-示例点图", retrievalScore: 1 },
+    { providerId: "a", templateId: "local", title: "UX-示例点图", retrievalScore: 1 },
+  ];
+  const original = rankProviderCandidates(hits, providers); // publication similarity uses no literal lookup
+  assert.deepEqual(original.map(i => [i.templateId, i.retrievalScore]), [["partial", 100], ["local", 2], ["bilingual", 2]]);
+  assert.deepEqual(rankProviderCandidates(hits, providers, { exactQuery: "ux-示例" }), original);
+  const exact = rankProviderCandidates(hits, providers, { exactQuery: "ux-示例点图" });
+  assert.deepEqual(exact.map(i => i.templateId), ["local", "bilingual", "partial"]);
+  assert.deepEqual(exact.at(-1), original[0]);
 });

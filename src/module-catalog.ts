@@ -937,7 +937,8 @@ export class ModuleCatalogIndex {
         evidence: scoreSearchableTemplate(
           {
             templateId: module.moduleId,
-            title: `${module.title} ${module.titleEn}`,
+            title: module.title,
+            titleEn: module.titleEn,
             description: module.description,
             ...(module.scientificQuestion ? { scientificQuestion: module.scientificQuestion } : {}),
             application: module.application,

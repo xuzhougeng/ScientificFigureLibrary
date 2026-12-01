@@ -8,7 +8,7 @@ import path from "node:path";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { CatalogIndex } from "./catalog.ts";
-import { buildSearchIntent, rankProviderCandidates } from "./search-ranking.ts";
+import { buildSearchIntent, normalizeSearchText, rankProviderCandidates } from "./search-ranking.ts";
 import { defineBundleOperations } from "./bundle-tools.ts";
 import { inspectLibraryWriteLock } from "./cross-runtime-lock.ts";
 import {
@@ -852,6 +852,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const { parsedInput, explicitlySelected, correlationId, invocationSource, toolName } = options;
     const request: SearchRequest = {
       query: parsedInput.query,
+      ...(!parsedInput.browse && !options.catalogListing && { exactQuery: normalizeSearchText(parsedInput.query) }),
       dataProfile: parsedInput.dataProfile,
       visualProfile: parsedInput.visualProfile,
       assetKind: parsedInput.assetKind,
@@ -939,7 +940,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     if (options.favoriteSelector && !matched.length) {
       throw new Error("收藏的精确版本暂不可用，来源可能已更新或停用。收藏记录已保留；可在图库中查找并收藏新版本。");
     }
-    const normalized = rankProviderCandidates(matched, registry.list(), parsedInput.browse);
+    const normalized = rankProviderCandidates(matched, registry.list(), request);
     const { resultSetId, state } = registerSearchResults({
       input: parsedInput,
       request,

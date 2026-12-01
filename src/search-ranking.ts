@@ -256,6 +256,7 @@ function matchesIdentifier(identifier: string, identifierWords: string, value: s
 }
 
 export interface SearchIntent {
+  exactQuery?: string;
   families: string[];
   /** Figure-type groups the query names, matched against an entry's declared groups. */
   groups: PlotFamilyGroup[];
@@ -274,6 +275,7 @@ export interface SearchableTemplate {
   /** Local asset IDs are identities, not plot-style hints (UUIDs can contain "3d"). */
   opaqueTemplateId?: boolean;
   title: string;
+  titleEn?: string;
   description: string;
   scientificQuestion?: string;
   visualProfile?: string;
@@ -303,6 +305,13 @@ export function normalizeSearchText(value: string): string {
     .replace(/[‐‑‒–—]/gu, "-")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+type LookupIdentity = Pick<TemplateCandidate, "templateId"> & Partial<Pick<TemplateCandidate, "title" | "titleEn">>;
+function exactMatch(needle: string | undefined, item: LookupIdentity) {
+  if (!needle) return;
+  if (needle === normalizeSearchText(item.templateId)) return "标识完全匹配";
+  if ([item.title, item.titleEn].some(title => title && normalizeSearchText(title) === needle)) return "标题完全匹配";
 }
 
 function escapeRegex(value: string) {
@@ -400,6 +409,7 @@ export function buildSearchIntent(request: SearchRequest): SearchIntent {
     .slice(0, 12)
     .map((value) => ({ value, weight: 1.5, weak: true }));
   return {
+    ...(request.exactQuery && { exactQuery: request.exactQuery }),
     families: families.map((family) => family.id),
     groups,
     domains,
@@ -424,10 +434,11 @@ export function scoreSearchableTemplate(
   template: SearchableTemplate,
   intent: SearchIntent,
 ): SearchEvidence {
+  const title = [template.title, template.titleEn].filter(Boolean).join(" ");
   const fields = [
     {
       name: "标题/标识",
-      value: normalizeSearchText(`${template.templateId} ${template.title}`),
+      value: normalizeSearchText(`${template.templateId} ${title}`),
       weight: 10,
       embedded: true,
     },
@@ -481,7 +492,7 @@ export function scoreSearchableTemplate(
   let specificMatch = false;
   const matchedTerms = new Set<string>();
   const fieldMatches = new Map<string, string[]>();
-  const identifierWords = familyWords(`${template.templateId} ${template.title}`);
+  const identifierWords = familyWords(`${template.templateId} ${title}`);
   const weakHits: Array<{ term: string; field: string; score: number }> = [];
   for (const term of intent.terms) {
     const generic = GENERIC_TERMS.has(term.value);
@@ -574,7 +585,8 @@ export function scoreSearchableTemplate(
   // A hit made only of generic words ("plot", "figure", "gene") is not a match.
   if (!specificMatch && !familyMatches.length && !facetNotes.length) score = 0;
 
-  const reasons = [];
+  const lookup = exactMatch(intent.exactQuery, template);
+  const reasons = lookup ? [lookup] : [];
   if (familyMatches.length) reasons.push(`图表家族匹配：${familyMatches.join("、")}`);
   reasons.push(...facetNotes);
   reasons.push(...variantNotes);
@@ -585,7 +597,9 @@ export function scoreSearchableTemplate(
     }
   }
   return {
-    score: Math.max(score, 0),
+    // A deliberately named template can have a short or generic title whose
+    // tokens alone would be discarded. Only an explicit exact lookup admits it.
+    score: Math.max(score, lookup ? 1 : 0),
     matchedTerms: [...matchedTerms],
     familyMatches,
     reasons: reasons.slice(0, 3),
@@ -593,8 +607,9 @@ export function scoreSearchableTemplate(
 }
 
 /** Merge independently scored providers into one ordered list, normalizing before pagination. */
-export function rankProviderCandidates<T extends Pick<TemplateCandidate, "templateId" | "providerId" | "retrievalScore">>(
-  candidates: readonly T[], providers: readonly { providerId: string }[], browse = false,
+export function rankProviderCandidates<T extends LookupIdentity & Pick<TemplateCandidate, "providerId" | "retrievalScore">>(
+  candidates: readonly T[], providers: readonly { providerId: string }[],
+  { browse, exactQuery }: Pick<SearchRequest, "browse" | "exactQuery"> = {},
 ) {
   const order = new Map(providers.map(({ providerId }, index) => [providerId, index]));
   const ranked = candidates.toSorted((left, right) => {
@@ -607,7 +622,14 @@ export function rankProviderCandidates<T extends Pick<TemplateCandidate, "templa
     return left.templateId.localeCompare(right.templateId);
   });
   const top = Math.max(ranked[0]?.retrievalScore ?? 1, 0.0001);
-  return ranked.map(candidate => ({
+  const normalized = ranked.map(candidate => ({
     ...candidate, retrievalScore: browse ? 1 : Math.round((candidate.retrievalScore / top) * 100),
   }));
+  if (!exactQuery || browse) return normalized;
+  const exact = [], similar = [];
+  for (const candidate of normalized) {
+    if (exactMatch(exactQuery, candidate)) exact.push({ ...candidate, retrievalScore: 100 });
+    else similar.push(candidate);
+  }
+  return [...exact, ...similar];
 }
