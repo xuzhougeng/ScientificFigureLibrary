@@ -1092,7 +1092,7 @@ button("plan-apply").onclick = async () => {
   catch (error) { notify(`操作已保存，但页面未能更新：${formatUserNetworkError(error)}。请刷新查看，不要重复保存。`, true); }
 };
 button("plan-cancel").onclick = () => { planAction = undefined; dialog("plan-dialog").close(); };
-button("materialize-cancel").onclick = () => dialog("materialize-dialog").close();
+button("materialize-cancel").onclick = () => { pendingMaterialize = undefined; dialog("materialize-dialog").close(); };
 for (const target of ["library-directory", "workspace-directory", "materialize-directory"]) button("pick-" + target).onclick = () => void run(async () => {
   const picked = await api<Record<string, unknown>>("pick-directory", {});
   if (picked.cancelled === true) return;
@@ -1102,17 +1102,23 @@ for (const target of ["library-directory", "workspace-directory", "materialize-d
   input(target).value = directory;
   input(target).dispatchEvent(new Event("input", { bubbles: true }));
 }, button("pick-" + target));
-form("materialize-form").addEventListener("submit", (event) => { event.preventDefault(); void run(async () => {
-  if (!pendingMaterialize) return;
-  const { candidate, receipt } = pendingMaterialize;
-  const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: candidate.exactSelector.kind !== "local-published.v1" && input("allow-network").checked });
-  const plan = record(details(planned).plan);
-  pendingMaterialize = undefined;
-  dialog("materialize-dialog").close();
-  reviewPlan("保存精确模板到项目", planned, "figure_library_apply_materialize", { expectedProviderId: candidate.providerId, expectedTarget: plan.target }, async () => {
-    notify(`模板已保存到 ${String(plan.target)}。未执行绘图代码。`);
-  });
-}); });
+form("materialize-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const control = form("materialize-form").querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const request = pendingMaterialize;
+  if (!request || control.disabled) return;
+  void run(async () => {
+    const { candidate, receipt } = request;
+    const planned = await call("figure_library_plan_materialize", { providerId: candidate.providerId, exactSelector: candidate.exactSelector, previewReceipt: receipt, destination: input("materialize-directory").value.trim(), allowNetwork: candidate.exactSelector.kind !== "local-published.v1" && input("allow-network").checked });
+    const plan = record(details(planned).plan);
+    if (pendingMaterialize !== request || !dialog("materialize-dialog").open) return;
+    pendingMaterialize = undefined;
+    dialog("materialize-dialog").close();
+    reviewPlan("保存精确模板到项目", planned, "figure_library_apply_materialize", { expectedProviderId: candidate.providerId, expectedTarget: plan.target }, async () => {
+      notify(`模板已保存到 ${String(plan.target)}。未执行绘图代码。`);
+    }, candidate.title);
+  }, control);
+});
 button("copy-mcp").onclick = () => void run(async () => {
   await navigator.clipboard.writeText(JSON.stringify(await api("connection"), null, 2));
   notify("已复制使用当前运行时的 MCP 配置。");
