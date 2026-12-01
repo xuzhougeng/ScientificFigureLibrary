@@ -23,7 +23,9 @@ for (const event of stream) for (const part of Array.isArray(event.message?.cont
     outputs.push({ command: calls.get(part.tool_use_id), error: !!part.is_error, stdout });
   }
 }
-assert.ok(outputs.some(x => !x.error && /scientific-figure-library\s+--help/.test(x.command) && /search/.test(x.stdout) && /describe/.test(x.stdout)));
+assert.ok(outputs.some(x => !x.error &&
+  /(?:scientific-figure-library(?:\.cmd)?|scientific-figure-library[/\\]dist[/\\]index\.js["']?)\s+--help/.test(x.command) &&
+  /search/.test(x.stdout) && /describe/.test(x.stdout)));
 const jsonResults = outputs.flatMap(({ stdout, error }) => {
   if (error) return [];
   try { return [JSON.parse(stdout)]; } catch { return []; }
