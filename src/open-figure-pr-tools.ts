@@ -1,10 +1,8 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
@@ -1128,12 +1126,4 @@ export function defineOpenFigurePrOperations(options: {
     },
   );
   return service;
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerOpenFigurePrTools(options: Omit<Parameters<typeof defineOpenFigurePrOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineOpenFigurePrOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

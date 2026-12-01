@@ -1,9 +1,7 @@
-import { OperationRegistry, resourceTemplate } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import { type OperationRegistry, resourceTemplate } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { outcome, terminal } from "./tool-outcome.ts";
 import { VERSION } from "./version.ts";
@@ -63,10 +61,4 @@ export async function defineGuidanceOperations(operations: OperationRegistry, ca
       `GUIDANCE_METADATA: ${JSON.stringify({ ...metadata, text: undefined })}`, entry.text,
     ]);
   });
-}
-
-export async function registerGuidanceTools(server: McpServer, capabilities: Record<string, unknown>) {
-  const operations = new OperationRegistry();
-  await defineGuidanceOperations(operations, capabilities);
-  mountOperations(server, operations);
 }

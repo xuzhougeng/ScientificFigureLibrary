@@ -1,7 +1,5 @@
-import { OperationRegistry, resourceTemplate } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import { type OperationRegistry, resourceTemplate } from "./service/operations.ts";
 import { createHash } from "node:crypto";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { canonicalJson } from "./canonical-json.ts";
@@ -81,10 +79,4 @@ export function defineCandidateImages(operations: OperationRegistry, options: {
     if (!entry) throw new Error("Candidate thumbnail is unavailable");
     return { contents: [{ uri: entry.uri, mimeType: entry.mimeType, blob: entry.data }] };
   });
-}
-
-export function registerCandidateImages(server: McpServer, options: Parameters<typeof defineCandidateImages>[1]) {
-  const operations = new OperationRegistry();
-  defineCandidateImages(operations, options);
-  mountOperations(server, operations);
 }

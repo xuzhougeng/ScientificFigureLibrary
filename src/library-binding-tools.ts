@@ -1,7 +1,5 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -621,12 +619,4 @@ export function defineLibraryBindingOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerLibraryBindingTools(options: Omit<Parameters<typeof defineLibraryBindingOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineLibraryBindingOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

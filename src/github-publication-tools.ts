@@ -1,11 +1,9 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { unzipSync, zipSync, type UnzipFileInfo, type Zippable } from "fflate";
 import { z } from "zod";
@@ -2207,12 +2205,4 @@ export function defineGitHubPublicationOperations(options: {
     },
   );
   return service;
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerGitHubPublicationTools(options: Omit<Parameters<typeof defineGitHubPublicationOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineGitHubPublicationOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

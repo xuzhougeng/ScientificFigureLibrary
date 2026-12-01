@@ -1,9 +1,7 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { CatalogIndex } from "./catalog.ts";
@@ -1600,12 +1598,4 @@ export function defineMaterializationOperations(options: {
       }
     },
   );
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerMaterializationTools(options: Omit<Parameters<typeof defineMaterializationOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineMaterializationOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

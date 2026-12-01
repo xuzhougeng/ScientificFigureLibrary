@@ -1,9 +1,7 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
+import type { OperationRegistry } from "./service/operations.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { canonicalJson, canonicalJsonClone } from "./canonical-json.ts";
@@ -1744,12 +1742,4 @@ export function defineLifecycleOperations(options: {
     planSchema: AdoptPlanInput,
     plan: (library, input: z.infer<typeof AdoptPlanInput>) => library.planAdoptLegacy(input),
   });
-}
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerLifecycleTools(options: Omit<Parameters<typeof defineLifecycleOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineLifecycleOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
 }

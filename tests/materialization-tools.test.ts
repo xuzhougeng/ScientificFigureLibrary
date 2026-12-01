@@ -1,3 +1,4 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -6,7 +7,6 @@ import path from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { strToU8, zipSync } from "fflate";
 import { CatalogIndex } from "../src/catalog.ts";
 import { cacheFigureYaSourceArchive } from "../src/materialize.ts";
@@ -15,7 +15,7 @@ import {
   ensureLibraryRootMarker,
   resolveLibraryRuntimeSnapshot,
 } from "../src/library-runtime.ts";
-import { registerMaterializationTools } from "../src/materialization-tools.ts";
+import { defineMaterializationOperations } from "../src/materialization-tools.ts";
 import { PreviewConfirmationStore } from "../src/preview-confirmation.ts";
 import {
   DefaultProviderRegistry,
@@ -155,23 +155,18 @@ async function startClient(
     ) => Promise<void> | void;
   } = {},
 ) {
-  const server = new McpServer({ name: "Materialization tools test", version: "0.5.1" });
   const currentLibraries =
     typeof context === "function" ? context : async () => context;
   const previewConfirmations = new PreviewConfirmationStore();
-  registerMaterializationTools({
-    server,
+  const { client, server } = await startOperationClient(operations => defineMaterializationOperations({
+    operations,
     index,
     currentLibraries,
     previewConfirmations,
     ...(options.registry ? { registry: options.registry } : {}),
     ...(options.moduleCatalogs ? { moduleCatalogs: options.moduleCatalogs } : {}),
     ...(options.faultInjector ? { faultInjector: options.faultInjector } : {}),
-  });
-  const client = new Client({ name: "materialization-tools-test", version: "0.5.1" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  }));
   return {
     client,
     server,

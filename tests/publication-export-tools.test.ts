@@ -1,14 +1,12 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CurrentLibraryContext } from "../src/library-binding-tools.ts";
 import { ensureLibraryRootMarker, resolveLibraryRuntimeSnapshot } from "../src/library-runtime.ts";
-import { registerPublicationExportTools } from "../src/publication-export-tools.ts";
+import { definePublicationExportOperations } from "../src/publication-export-tools.ts";
 import { LOCAL_LIBRARY_PROVIDER_ID, localPublishedExactSelector } from "../src/providers.ts";
 import {
   VersionedTemplateLibrary,
@@ -171,18 +169,13 @@ async function publishedContext(root: string): Promise<{
 
 async function startClient(
   context: CurrentLibraryContext,
-  faultInjector?: Parameters<typeof registerPublicationExportTools>[0]["faultInjector"],
+  faultInjector?: Parameters<typeof definePublicationExportOperations>[0]["faultInjector"],
 ) {
-  const server = new McpServer({ name: "publication export test", version: "0.6.0" });
-  registerPublicationExportTools({
-    server,
+  const { client, server } = await startOperationClient(operations => definePublicationExportOperations({
+    operations,
     currentLibraries: async () => context,
     ...(faultInjector ? { faultInjector } : {}),
-  });
-  const client = new Client({ name: "publication-export-test", version: "0.6.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  }));
   return { server, client };
 }
 

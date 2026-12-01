@@ -1,13 +1,11 @@
+import { startOperationClient } from "./helpers/operation-client.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  registerLibraryBindingTools,
+  defineLibraryBindingOperations,
   type CurrentLibraryContext,
 } from "../src/library-binding-tools.ts";
 import {
@@ -71,12 +69,7 @@ test("text-only hosts can bind the global Library using cached planDigest", asyn
     contexts.set(snapshot.contextKey, context);
     return context;
   };
-  const server = new McpServer({ name: "Binding tools test", version: "0.5.0" });
-  registerLibraryBindingTools({ server, runtime, currentLibraries });
-  const client = new Client({ name: "binding-tools-test", version: "0.5.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineLibraryBindingOperations({ operations, runtime, currentLibraries }));
   try {
     const missing = await client.callTool({
       name: "figure_library_apply_bind_global",
@@ -153,12 +146,7 @@ test("text-only hosts can explicitly recover a malformed locator without implici
     const snapshot = await runtime.current();
     return { snapshot, versionedLibrary: new VersionedTemplateLibrary(snapshot) };
   };
-  const server = new McpServer({ name: "Broken locator binding test", version: "0.6.0" });
-  registerLibraryBindingTools({ server, runtime, currentLibraries });
-  const client = new Client({ name: "broken-locator-binding-test", version: "0.6.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineLibraryBindingOperations({ operations, runtime, currentLibraries }));
   try {
     await assert.rejects(runtime.current());
 
@@ -236,12 +224,7 @@ test("text-only hosts can bind a Local workspace using cached planDigest", async
     contexts.set(snapshot.contextKey, context);
     return context;
   };
-  const server = new McpServer({ name: "Workspace bind test", version: "0.5.4" });
-  registerLibraryBindingTools({ server, runtime, workspaceRuntime, currentLibraries });
-  const client = new Client({ name: "workspace-bind-test", version: "0.5.4" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, server } = await startOperationClient(operations => defineLibraryBindingOperations({ operations, runtime, workspaceRuntime, currentLibraries }));
   try {
     const relative = await client.callTool({
       name: "figure_library_plan_bind_workspace",

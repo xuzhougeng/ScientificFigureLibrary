@@ -1,6 +1,4 @@
-import { OperationRegistry } from "./service/operations.ts";
-import { mountOperations } from "./mcp-adapter.ts";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { OperationRegistry } from "./service/operations.ts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -644,11 +642,3 @@ export function defineProviderSourceOperations(options: {
 }
 
 export type { ProviderSourceChangeAction };
-
-/** Compatibility registration entry for external MCP integrations. */
-export function registerProviderSourceTools(options: Omit<Parameters<typeof defineProviderSourceOperations>[0], "operations"> & { server: McpServer }) {
-  const operations = new OperationRegistry();
-  const result = defineProviderSourceOperations({ ...options, operations });
-  mountOperations(options.server, operations);
-  return result;
-}
