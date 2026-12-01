@@ -39,8 +39,8 @@ struct PendingPlan: Identifiable {
     var after: (() async throws -> Void)? = nil
 }
 enum Sheet: Identifiable {
-    case candidate(JSON), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
-    var id: String { switch self { case .candidate(let v): return "candidate-" + v["candidateId"].string; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
+    case candidate(JSON, UUID), library(JSON), plan(PendingPlan), code(String, String), references([JSON], String), galleryCache(JSON)
+    var id: String { switch self { case .candidate(_, let presentation): return presentation.uuidString; case .library(let v): return "library-" + v["templateId"].string; case .plan(let p): return p.id.uuidString; case .code(let name, _): return "code-" + name; case .references(_, let resultSetId): return "references-" + resultSetId; case .galleryCache(let plan): return "gallery-cache-" + plan["planDigest"].string } }
 }
 
 // Draft input is not the saved binding. In particular a status refresh must not erase an edit.
@@ -304,7 +304,7 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
     }
     func openFavorite(_ entry: JSON) async throws {
         try display(await backend.request("favorites", object(["action": text("open"), "id": entry["id"]])))
-        if let candidate = result["candidates"].array.first { sheet = .candidate(candidate) }
+        if let candidate = result["candidates"].array.first { sheet = .candidate(candidate, UUID()) }
     }
     func loadLibrary() async throws { try? await refreshCustomTags(); library = try backend.check(await backend.request("library"))["items"].array }
     func inspect(_ templateID: String) async throws { sheet = .library(try await backend.call("figure_library_review_open", ["templateId": text(templateID)])) }
@@ -349,11 +349,19 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
         let plan = value["plan"]
         sheet = .plan(PendingPlan(title: config.1, value: value, operation: "figure_library_apply_" + config.0, arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedTemplateId": text(templateID), "expectedSeriesDigest": plan["expectedSeriesDigest"]], after: { [weak self] in try await self?.loadLibrary() }))
     }
-    func materialize(_ candidate: JSON, preview: JSON, image: Data, destination: String, network: Bool) async throws {
-        let confirmed = try await backend.confirm(preview, image: image)
-        let value = try await backend.call("figure_library_plan_materialize", ["providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"], "previewReceipt": confirmed["previewReceipt"], "destination": text(destination), "allowNetwork": .bool(network)])
-        let plan = value["plan"]
-        sheet = .plan(PendingPlan(title: "将「\(candidate["title"].string)」保存到项目", value: value, operation: "figure_library_apply_materialize", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedProviderId": candidate["providerId"], "expectedTarget": plan["target"]], after: { [weak self] in self?.message = "模板已保存。未执行绘图代码。" }))
+    func materialize(_ candidate: JSON, presentation: UUID, preview: JSON, image: Data, destination: String, network: Bool) async throws {
+        let owner = presentation.uuidString
+        guard sheet?.id == owner else { return }
+        do {
+            let confirmed = try await backend.confirm(preview, image: image)
+            guard sheet?.id == owner else { return }
+            let value = try await backend.call("figure_library_plan_materialize", ["providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"], "previewReceipt": confirmed["previewReceipt"], "destination": text(destination), "allowNetwork": .bool(network)])
+            guard sheet?.id == owner else { return }
+            let plan = value["plan"]
+            sheet = .plan(PendingPlan(title: "将「\(candidate["title"].string)」保存到项目", value: value, operation: "figure_library_apply_materialize", arguments: ["planDigest": plan["planDigest"], "operationId": text(UUID().uuidString), "expectedProviderId": candidate["providerId"], "expectedTarget": plan["target"]], after: { [weak self] in self?.message = "模板已保存。未执行绘图代码。" }))
+        } catch {
+            if sheet?.id == owner { throw error }
+        }
     }
     func importAsset(title: String, description: String, application: String, dataProfile: String, license: String, language: String, image: URL, code: URL?) async throws {
         let imagePath = try await backend.upload(image)

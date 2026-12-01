@@ -58,7 +58,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .candidate(let value): CandidateView(model: model, candidate: value)
+            case .candidate(let value, let presentation): CandidateView(model: model, candidate: value, presentation: presentation)
             case .library(let value): LibraryDetailView(model: model, detail: value)
             case .plan(let value): PlanView(model: model, plan: value)
             case .galleryCache(let plan): GalleryCacheView(model: model, plan: plan)
@@ -185,7 +185,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                         let selected = model.selectedReferences[candidate["candidateId"].string] != nil
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 10) {
-                                Button { model.sheet = .candidate(candidate) } label: {
+                                Button { model.sheet = .candidate(candidate, UUID()) } label: {
                                     Group { if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity).frame(height: 170).background(Color.white)
                                 }.buttonStyle(.plain).help("查看详情")
                                 VStack(alignment: .leading, spacing: 10) {
@@ -325,6 +325,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
 @MainActor struct CandidateView: View {
     @ObservedObject var model: LibraryModel
     let candidate: JSON
+    let presentation: UUID
     @State private var preview: JSON?
     @State private var bytes: Data?
     @State private var exactImage: NSImage?
@@ -352,7 +353,7 @@ func candidateValidationLines(_ candidate: JSON) -> [String] {
                 Button { model.perform { try await model.copyOrCache([candidate], resultSetId: model.result["resultSetId"].string) } } label: { Image(systemName: "doc.on.doc") }.help("复制提示词").accessibilityLabel("复制提示词")
                 Button {
                     guard let preview = preview, let bytes = bytes, displayed else { return }
-                    model.perform { try await model.materialize(candidate, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
+                    model.perform { try await model.materialize(candidate, presentation: presentation, preview: preview, image: bytes, destination: destination, network: !localOnly && allowNetwork) }
                 } label: { Image(systemName: "folder") }.help("保存到项目").accessibilityLabel("保存到项目").disabled(model.busy || !displayed || destination.isEmpty)
                 Button {
                     guard let image = exactImage, displayed else { return }

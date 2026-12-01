@@ -78,7 +78,11 @@ func nativeSmokeLog(_ stage: String) {
         try require(model.thumbnail(candidate) != nil, "Native thumbnail did not decode")
         let preview = try await backend.exactPreview(["resultSetId": model.result["resultSetId"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]])
         try require(preview.2.size.width > 0, "Native exact preview is empty")
-        try await model.materialize(candidate, preview: preview.0, image: preview.1, destination: rawRoot + "/project", network: false)
+        let oldPresentation = UUID(), currentPresentation = UUID()
+        model.sheet = .candidate(candidate, currentPresentation)
+        try await model.materialize(candidate, presentation: oldPresentation, preview: preview.0, image: preview.1, destination: rawRoot + "/project", network: false)
+        try require(model.sheet?.id == currentPresentation.uuidString, "An old save flow replaced the reopened candidate")
+        try await model.materialize(candidate, presentation: currentPresentation, preview: preview.0, image: preview.1, destination: rawRoot + "/project", network: false)
         guard case .plan(let materialization)? = model.sheet else { throw LocalError(message: "Native materialization did not create a plan") }
         let target = materialization.value["plan"]["target"].string
         try await model.apply(materialization)

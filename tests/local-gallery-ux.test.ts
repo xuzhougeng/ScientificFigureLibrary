@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { build } from "esbuild";
@@ -14,6 +15,61 @@ const initialNetwork: NetworkAccessStatus = {
   reachable: null, forwardingTested: null, scope: "same-user-and-machine",
 };
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test("a confirmation from a closed detail cannot open the destination over a reopened copy of the same figure", async () => {
+  const bundle = await build({ entryPoints: [fileURLToPath(new URL("../app/local/main.ts", import.meta.url))],
+    bundle: true, write: false, platform: "browser", format: "iife", loader: { ".css": "empty", ".svg": "text" } });
+  const dom = new JSDOM(html, { url: "https://sfl-fixture.invalid/", runScripts: "outside-only" });
+  const { window } = dom, document = window.document;
+  Object.assign(window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true; },
+    close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new window.Event("close")); },
+  });
+  const digest = createHash("sha256").update("x").digest();
+  Object.defineProperty(window.crypto, "subtle", { value: { digest: async () => Uint8Array.from(digest).buffer } });
+  const candidate = { providerId: "org.scientificfigurelibrary.local", candidateId: "c", templateId: "t", title: "Figure",
+    exactSelector: { providerId: "org.scientificfigurelibrary.local", kind: "local-published.v1", identity: {} },
+    sourceLabel: "Local", warnings: [], reasons: [], description: "fixture", application: "", inputFiles: [], packages: [],
+    codeStatus: "reviewed", previewAvailable: true, previewStatus: "ready", materializable: true };
+  let complete: (() => void) | undefined;
+  Object.assign(window, { TextEncoder, TextDecoder, scrollTo() {}, fetch: async (url: string) => {
+    let value: unknown = { content: [], structuredContent: {} };
+    if (url === "/api/gallery") value = { content: [], structuredContent: { query: "", resultSetId: "set",
+      pagination: { pageIndex: 1, total: 1, pageSize: 12 }, candidates: [candidate] } };
+    if (url === "/api/preview") value = { content: [{ type: "image", mimeType: "image/png", data: "eA==" }],
+      structuredContent: { previewChallenge: "fixture", transportSha256: digest.toString("hex") } };
+    if (url === "/api/confirm") {
+      await new Promise<void>(resolve => { complete = resolve; });
+      value = { content: [], structuredContent: { previewReceipt: "old-receipt" } };
+    }
+    if (url === "/api/custom-tags") value = { tags: [], entries: [] };
+    if (url === "/api/favorites") value = { items: [] };
+    if (url === "/api/gallery-cache/status") value = { providers: {}, tasks: [] };
+    if (url === "/api/network-access") value = initialNetwork;
+    return { ok: true, json: async () => window.JSON.parse(JSON.stringify(value)) };
+  } });
+  try {
+    window.eval(bundle.outputFiles[0]!.text); await tick();
+    const card = document.querySelector<HTMLButtonElement>("#cards .preview-button")!;
+    card.click(); await tick();
+    const original = document.querySelector<HTMLDialogElement>(".candidate-dialog")!;
+    original.querySelector(".detail-preview img")!.dispatchEvent(new window.Event("load"));
+    original.querySelector<HTMLButtonElement>(".confirm-action")!.click();
+    assert.ok(complete, "confirmation request is pending");
+    original.querySelector<HTMLButtonElement>(".dialog-close")!.click();
+    card.click(); await tick();
+    const reopened = document.querySelector<HTMLDialogElement>(".candidate-dialog")!;
+    assert.notEqual(reopened, original);
+    complete(); await tick();
+    assert.equal(reopened.open, true);
+    assert.equal(document.querySelector<HTMLDialogElement>("#materialize-dialog")!.open, false);
+    reopened.querySelector(".detail-preview img")!.dispatchEvent(new window.Event("load"));
+    reopened.querySelector<HTMLButtonElement>(".confirm-action")!.click();
+    complete(); await tick();
+    assert.equal(document.querySelector<HTMLDialogElement>("#materialize-dialog")!.open, true,
+      "a fresh confirmation on the current dialog still advances");
+  } finally { window.close(); }
+});
 
 test("proxy drafts survive background refresh and cannot overwrite a newer saved revision", async () => {
   const dom = new JSDOM(html);

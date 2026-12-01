@@ -441,11 +441,22 @@ async function search() {
   }
 }
 async function exactPreview(resultSetId: string, candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
+  // Each opening owns a fresh dialog, even when the user reopens the same figure.
+  // A late receipt belongs to the dismissed view, not to its replacement.
+  async function callWhileOpen(endpoint: "preview" | "confirm", body: unknown) {
+    if (!view.dialog.open) return;
+    try {
+      const response = await api(endpoint, body);
+      if (view.dialog.open) return requireResult(response);
+    } catch (error) { if (view.dialog.open) throw error; }
+  }
   view.confirmButton.disabled = true;
   view.confirmButton.onclick = null;
-  const preview = requireResult(await api("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector }));
+  const preview = await callWhileOpen("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector });
+  if (!preview) return;
   const image = imageData(preview);
   const sha256 = await imageHash(image.data);
+  if (!view.dialog.open) return;
   if (sha256 !== details(preview).transportSha256) throw new Error("精确图片传输校验失败");
   let loaded = false;
   mountExactPreviewImage({ document, elements: view, dataUrl: image.url, alt: candidate.title,
@@ -460,7 +471,8 @@ async function exactPreview(resultSetId: string, candidate: Candidate, view: Det
   });
   view.confirmButton.onclick = () => void run(async () => {
     if (!loaded) throw new Error("请先等待精确图片加载完成");
-    const confirmed = requireResult(await api("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" }));
+    const confirmed = await callWhileOpen("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" });
+    if (!confirmed || !view.dialog.open) return;
     pendingMaterialize = { candidate, receipt: String(details(confirmed).previewReceipt), resultSetId };
     view.dialog.close();
     const localOnly = candidate.exactSelector.kind === "local-published.v1";
