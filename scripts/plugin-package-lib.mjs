@@ -1,3 +1,4 @@
+import { ZIP_PLUGIN_TARGETS, pluginManifestPath } from "./plugin-zip-targets.mjs";
 import { isolateTestEnvironment } from "./test-environment.mjs";
 import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
 import { execFile as execFileCallback } from "node:child_process";
@@ -23,11 +24,6 @@ import {
 import { PERSONAL_MODULE_PROVIDER_ID } from "../src/providers.ts";
 
 export const root = path.resolve(import.meta.dirname, "..");
-const HOST_ROOT_VARIABLE = Object.freeze({
-  wisp: "${WISP_PLUGIN_ROOT}", codex: null, claude: "${CLAUDE_PLUGIN_ROOT}", cursor: "${PLUGIN_ROOT}",
-});
-export const ZIP_PLUGIN_HOSTS = Object.freeze(Object.keys(HOST_ROOT_VARIABLE));
-export const pluginZipName = (host, version) => `scientific-figure-library-${host}-${version}.zip`;
 const execFile = promisify(execFileCallback);
 /** Gallery previews and thumbnails; brand assets stay packaged. */
 export const PLUGIN_GALLERY_IMAGE = /^assets\/(?!brand\/).*\.(?:png|jpe?g|webp|gif)$/iu;
@@ -374,8 +370,9 @@ async function readInstalledJson(pluginRoot, relative) {
 /** Read the *extracted* manifest and verify the actual command before launching
  * it. These host formats are distinct published contracts, not interchangeable. */
 export async function resolveInstalledMcpServer(host, pluginRoot, foreignProjectDirectory, version) {
-  if (!Object.hasOwn(HOST_ROOT_VARIABLE, host)) throw new Error(`unsupported plugin smoke host: ${host}`);
-  const manifest = await readInstalledJson(pluginRoot, `.${host}-plugin/plugin.json`);
+  const target = ZIP_PLUGIN_TARGETS.find(row => row.id === host);
+  if (!target) throw new Error(`unsupported plugin smoke host: ${host}`);
+  const manifest = await readInstalledJson(pluginRoot, pluginManifestPath(host));
   if ((host === "wisp" ? manifest.id : manifest.name) !== "figure-library" || manifest.version !== version) {
     throw new Error(`packaged ${host} manifest identity/version is inconsistent`);
   }
@@ -391,7 +388,7 @@ export async function resolveInstalledMcpServer(host, pluginRoot, foreignProject
     }
     server = host === "claude" ? config["figure-library"] : config.mcpServers?.["figure-library"];
   }
-  const variable = HOST_ROOT_VARIABLE[host];
+  const variable = target.rootVariable;
   const entrypoint = variable ? variable + "/dist/index.js" : "dist/index.js";
   if (server?.command !== "node" || JSON.stringify(server.args) !== JSON.stringify([entrypoint]) ||
       (host === "cursor" && server.type !== "stdio") || (host === "codex" && server.cwd !== ".")) {

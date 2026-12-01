@@ -1,18 +1,19 @@
+import { ZIP_PLUGIN_TARGETS, pluginManifestPath, pluginZipName } from "./plugin-zip-targets.mjs";
 import { strToU8 } from "fflate";
 import { buildWispUpdateManifest, WISP_UPDATE_MANIFEST } from "./wisp-update-manifest.mjs";
 import {
   assertPluginReleaseReady, assertPackagedGuidance, buildArchive, commonPluginFiles,
-  pluginPreviewDownloads, pluginZipName, publishVerifiedZip, readJson, smokePackagedPlugin,
-  utf8, writeVerifiedZip, ZIP_PLUGIN_HOSTS,
+  pluginPreviewDownloads, publishVerifiedZip, readJson, smokePackagedPlugin,
+  utf8, writeVerifiedZip,
 } from "./plugin-package-lib.mjs";
 
 /** Used by all four public direct entrypoints. Never publish before the installed
  * host launch, exact tool inventory and packaged guidance have been verified. */
 export async function packageHostPlugin(host) {
-  if (!ZIP_PLUGIN_HOSTS.includes(host)) throw new Error(`Unsupported plugin ZIP host: ${host}`);
+  if (!ZIP_PLUGIN_TARGETS.some(target => target.id === host)) throw new Error(`Unsupported plugin ZIP host: ${host}`);
   await assertPluginReleaseReady();
   const { version, engines } = await readJson("package.json");
-  const manifestPath = `.${host}-plugin/plugin.json`;
+  const manifestPath = pluginManifestPath(host);
   const configPath = `.${host}-plugin/mcp.json`;
   if ((await readJson(manifestPath)).version !== version) {
     throw new Error(`package.json and ${host} plugin versions differ`);

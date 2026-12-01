@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { unzipSync } from "fflate";
-import { ZIP_PLUGIN_HOSTS, pluginZipName } from "./plugin-package-lib.mjs";
+import { ZIP_PLUGIN_TARGETS, pluginZipName } from "./plugin-zip-targets.mjs";
 import { buildWispUpdateManifest, WISP_UPDATE_MANIFEST } from "./wisp-update-manifest.mjs";
 import {
   assertFinalCommunitySnapshot,
@@ -30,7 +30,7 @@ const temporary = await temporaryDirectory("sfl all plugin release candidates");
 try {
   const staging = path.join(temporary, "all verified host artifacts");
   await fs.mkdir(staging, { recursive: true });
-  for (const host of ZIP_PLUGIN_HOSTS) {
+  for (const { id: host } of ZIP_PLUGIN_TARGETS) {
     const { stdout, stderr } = await execFile(
       process.execPath,
       [path.join(root, "scripts", `package-${host}.mjs`)],
@@ -48,7 +48,7 @@ try {
   }
 
   const expected = [WISP_UPDATE_MANIFEST];
-  for (const host of ZIP_PLUGIN_HOSTS) {
+  for (const { id: host } of ZIP_PLUGIN_TARGETS) {
     const zipName = pluginZipName(host, packageJson.version);
     expected.push(zipName, `${zipName}.sha256`);
   }
@@ -60,7 +60,7 @@ try {
   }
   const artifacts = new Map();
   for (const relative of observed) artifacts.set(relative, new Uint8Array(await fs.readFile(path.join(staging, relative))));
-  for (const host of ZIP_PLUGIN_HOSTS) {
+  for (const { id: host } of ZIP_PLUGIN_TARGETS) {
     const zipName = pluginZipName(host, packageJson.version);
     const bytes = artifacts.get(zipName);
     const digest = createHash("sha256").update(bytes).digest("hex");

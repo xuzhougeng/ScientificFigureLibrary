@@ -1,3 +1,4 @@
+import { pluginZipName } from "./plugin-zip-targets.mjs";
 import { createHash } from "node:crypto";
 
 export const WISP_UPDATE_MANIFEST = "scientific-figure-library-wisp-update.json";
@@ -8,7 +9,7 @@ export function buildWispUpdateManifest({ version, nodeEngine, candidate }) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error("Wisp stable update feed requires a stable semantic version");
   }
-  const name = `scientific-figure-library-wisp-${version}.zip`;
+  const name = pluginZipName("wisp", version);
   const digest = createHash("sha256").update(candidate.zip).digest("hex");
   if (candidate.baseName !== name || candidate.sha256 !== digest) {
     throw new Error("Wisp update ZIP name or digest does not match the candidate");
