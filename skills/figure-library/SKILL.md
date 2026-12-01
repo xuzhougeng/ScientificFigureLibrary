@@ -9,10 +9,12 @@ Use the connected SFL tools and one user-selected global Library. The MCP App
 is optional: ordinary MCP tools can supply guidance, candidate thumbnails,
 pagination, exact previews, and materialization without loading App HTML.
 
-**Shell only, metadata needed:** check the installed binary's
-`scientific-figure-library --help` before using its CLI subcommands (the
+**Shell only, metadata needed:** use the lowercase `sfl` executable supplied
+by the `scientific-figure-library` package. The long command name remains
+compatible; do not install a separate `sfl` npm package. Check the installed binary's
+`sfl --help` before using its CLI subcommands (the
 original 0.10.0 release lacks them). Run
-`scientific-figure-library search "QUERY" --limit 3 --json` to find metadata.
+`sfl search "QUERY" --limit 3 --json` to find metadata.
 Parse the successful JSON from stdout: a search has `candidates` (possibly
 empty); describe returns `item`. Exit 2 means bad arguments, UTF-8/JSON or
 ref envelope (including mismatched provider IDs). Exit 1 means input/source
@@ -21,7 +23,7 @@ malformed or stale provider-specific identity data. Read `error.code` and `error
 from the JSON on stdout, not from stderr (extra diagnostics only); never
 treat failure as no matches. For a candidate you need to inspect, pass **only its complete `ref` object**
 (`providerId` and unchanged `exactSelector`) as UTF-8 JSON to
-`scientific-figure-library describe --ref-file - --json` on stdin, or use
+`sfl describe --ref-file - --json` on stdin, or use
 `--ref-file "path to ref.json"`. Do not reconstruct identity from a title,
 rank or template ID. Literal match evidence quotes catalog text; inferred
 evidence is a retrieval explanation, not a quotation or validation result.
@@ -29,7 +31,7 @@ These two one-shot commands do not display or confirm an exact image, grant
 permission to materialize, or run code.
 
 **Shell only, images or approved local operations needed:** if the binary
-lists `session`, keep **one** `scientific-figure-library session` child alive
+lists `session`, keep **one** `sfl session` child alive
 with a host-side driver. Send one JSON object per line to stdin and read one
 reply per line; do not start a new command for each step. Ask
 `{"id":1,"op":"help"}` what this build supports and

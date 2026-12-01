@@ -53,7 +53,9 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 
 ### 只有 shell，没有 MCP
 
-先看 `scientific-figure-library --help` 是否列出需要的 `search`、`describe` 或 `session`。
+命令名首选小写 `sfl`。npm 包仍是 `scientific-figure-library`，已有的同名长命令继续兼容；两者启动同一个程序，无需添加第二条 MCP 服务。不要另装名为 `sfl` 的包。
+
+先看 `sfl --help` 是否列出需要的 `search`、`describe` 或 `session`。
 缺少时使用[本次源码构建或本地 tgz 安装](QUICKSTART.md#shell-only-agent)；
 不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
 
@@ -62,9 +64,9 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 - 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 包括正常零结果；2 表示命令参数、UTF-8/JSON 或引用外层格式不合法，或两处 `providerId` 不一致；1 表示输入无法读取、来源不可用或 Provider 无法解析该精确身份（包括外层合法、但来源专属的 identity 内容损坏或过期）。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
 - 以上两条一次性命令只解决**找条目、查元数据**，不接受跨进程的 `candidateId`、游标或预览凭证。不要把结构化描述当作已看图。
 
-**需要看图或写入时**，另起一个 `scientific-figure-library session` 子进程，保持 stdin 打开，并在同一进程内完成这一段工作；不能反复新开 shell 来复用上次结果集。它在本机标准输入/输出上传输每行一个 JSON 对象，不启动网络监听。先发送 `{"id":1,"op":"help"}` 获取白名单，或发送 `{"id":2,"op":"help","args":{"op":"materialize-plan"}}` 获取该操作的真实参数 schema。[跨平台示例](../examples/cli-session.mjs)只演示读取，不替用户确认或应用计划。
+**需要看图或写入时**，另起一个 `sfl session` 子进程，保持 stdin 打开，并在同一进程内完成这一段工作；不能反复新开 shell 来复用上次结果集。它在本机标准输入/输出上传输每行一个 JSON 对象，不启动网络监听。先发送 `{"id":1,"op":"help"}` 获取白名单，或发送 `{"id":2,"op":"help","args":{"op":"materialize-plan"}}` 获取该操作的真实参数 schema。[跨平台示例](../examples/cli-session.mjs)只演示读取，不替用户确认或应用计划。
 
-在终端只想了解用法：`scientific-figure-library session --list` 直接列出操作，`scientific-figure-library session --help preview` 打印对应输入 schema，均不需要手写请求帧。`status` 可查当前绑定状态（可能含本机路径），`sources` 用于查看图库来源。对本机草稿使用 `review` / `working-preview`；工作版预览不会签发已发布候选用于材料化的回执。
+在终端只想了解用法：`sfl session --list` 直接列出操作，`sfl session --help preview` 打印对应输入 schema，均不需要手写请求帧。`status` 可查当前绑定状态（可能含本机路径），`sources` 用于查看图库来源。对本机草稿使用 `review` / `working-preview`；工作版预览不会签发已发布候选用于材料化的回执。
 
 会话回复有两层：`ok:false` 读 `error.code/message`；`ok:true` 仅表示拿到操作结果，仍需检查 `result.isError` 和 `result.structuredContent.envelope`（若存在）。图片块提供临时本机路径，需在同一文件系统内通过实际看图工具打开；不在 JSON 中传图片 base64。结束时关闭 stdin 并等待子进程退出，正常退出会清理会话图片；强杀不保证清理。浏览无需写入；确认、材料化和本地发布均须遵守[同一业务契约](PROTOCOL.md#local-cli-session-json-lines)。
 

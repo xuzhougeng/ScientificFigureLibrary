@@ -35,10 +35,17 @@ machine can use the same explicitly bound Library; neither executes plotting cod
 
 ## Shell-only agent
 
+The command is **`sfl`** (lowercase); the npm **package name is still
+`scientific-figure-library`**. Do not install a package named `sfl`. The
+old `scientific-figure-library` command remains an alias for the same entry
+point, so existing scripts and MCP configurations need no edits. If your
+existing installation has only the long command, reinstall the freshly
+built candidate tarball below into that installation or a separate prefix.
+
 This path needs Node.js 22+ in the environment **where the agent runs**. Use
 the checkout containing the new commands, or a local npm tarball built from it.
 The original 0.10.0 release does not include them. Don't assume an installed
-version or `npm latest` has the commands: check that `--help` lists **search,
+version or `npm latest` has the commands: check that `sfl --help` lists **search,
 describe and session** for the features you need. With no subcommand the executable starts stdio MCP
 and waits for a host; `--local` still starts the local client.
 
@@ -63,12 +70,17 @@ $pkg = Get-Content -Raw '.\package.json' | ConvertFrom-Json
 $tgz = (Resolve-Path -LiteralPath ".\release\$($pkg.name)-$($pkg.version).tgz").Path
 $prefix = Join-Path $HOME 'SFL agent tools'
 npm.cmd install --prefix "$prefix" --no-save "$tgz"
-$sfl = Join-Path $prefix 'node_modules\.bin\scientific-figure-library.cmd'
+$sfl = Join-Path $prefix 'node_modules\.bin\sfl.cmd'
 & $sfl --help
 ```
 
+On Windows the desktop launcher is still **`SFL.exe`**. If a bare `sfl`
+opens the desktop app or another command, run `Get-Command sfl -All` to see
+what PowerShell resolved. Use the explicit `& $sfl` path above; don't use
+`npx sfl` to resolve it, as that can fetch a different npm package.
+
 On macOS/Linux, use `npm install --prefix "$HOME/sfl-agent-tools" --no-save "/path/to/the-built-package.tgz"`
-and `"$HOME/sfl-agent-tools/node_modules/.bin/scientific-figure-library" --help`.
+and `"$HOME/sfl-agent-tools/node_modules/.bin/sfl" --help`.
 No background server, npm global install or new desktop window is required.
 
 **Search, then describe.** A successful command writes one UTF-8 JSON document
@@ -94,7 +106,7 @@ if ($found.candidates.Count -gt 0) {
 ```
 
 A caller that already has the reference as a UTF-8 JSON file can instead run
-`scientific-figure-library describe --ref-file "C:\SFL work\ref.json" --json`.
+`sfl describe --ref-file "C:\SFL work\ref.json" --json`.
 The result is `figure-library.cli.describe.v1` with an `item` describing
 that exact asset and its `item.ref`. If the source or version is unavailable,
 report the failure; don't silently substitute another record with the same title.
@@ -112,7 +124,7 @@ not images, a reusable MCP cursor, a preview receipt, or a materialization plan.
 
 ## Persistent CLI session
 
-Use `scientific-figure-library session` when the next request depends on what
+Use `sfl session` when the next request depends on what
 you saw in the last one. The host starts **one** child, writes UTF-8 JSON Lines
 to its stdin, and reads a reply line from stdout for each request. There is no
 network listener. Running a new command for each line loses the session.
@@ -130,8 +142,8 @@ the script is at `node "$prefix/node_modules/scientific-figure-library/examples/
 The example does not confirm a selection or apply a plan.
 
 To see the whitelist **without** keeping a child open, run
-`scientific-figure-library session --list`; to inspect the inputs for one
-operation, run `scientific-figure-library session --help preview`. These
+`sfl session --list`; to inspect the inputs for one
+operation, run `sfl session --help preview`. These
 discovery commands print JSON and exit. For a host that already has a child
 open, the equivalent **request lines** are:
 

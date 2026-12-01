@@ -2,7 +2,10 @@
 
 ## One-shot shell adapter (development builds)
 
-With no arguments the executable still speaks stdio MCP. The separate
+The preferred executable is `sfl` (lowercase) from the
+`scientific-figure-library` package; the long executable name
+`scientific-figure-library` is retained for compatibility. With no arguments
+either name still speaks stdio MCP. The separate
 `search` and `describe` subcommands emit metadata JSON (not MCP envelopes).
 See the [shell CLI contract and installation examples](QUICKSTART.md#shell-only-agent).
 Only the complete provider-qualified `ref` travels between processes. It
@@ -11,7 +14,7 @@ A failed exact lookup must never resolve to a namesake or the current head.
 
 ## Local CLI session (JSON Lines)
 
-The explicit `scientific-figure-library session` subcommand is a local,
+The explicit `sfl session` subcommand is a local,
 stateful adapter for clients that can drive a child process but cannot use MCP.
 It does not open a network listener or change the default stdio MCP entrypoint.
 The one-shot metadata commands above are unchanged and do not use this envelope.
@@ -1330,7 +1333,10 @@ npm run package:npm
 npm install --global ./release/scientific-figure-library-0.10.0.tgz
 ```
 
-Use `scientific-figure-library` as the MCP command after installation.
+For a new MCP configuration with this build, use `sfl` as the command (no
+arguments). An existing configuration using `scientific-figure-library`
+continues to work as is. The shorter command does not change the package,
+the registered server name, or the protocol.
 
 Pi loads Skill and MCP from that npm package:
 

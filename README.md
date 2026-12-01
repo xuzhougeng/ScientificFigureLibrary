@@ -18,7 +18,7 @@ Scientific Figure Library is a **local-first library for scientific figures and 
 | --- | --- |
 | Browse figures, save favorites, or add your own image and code | [Install the local client](docs/INSTALL_LOCAL.md). Choose the standard package for your system; it includes Node. No agent or MCP setup is needed. |
 | Find and reuse a figure from a coding agent | If the local app is installed, open **连接外部工具 (Connect external tools)** and choose your host. Otherwise use the [agent quickstart](https://github.com/xuzhougeng/ScientificFigureLibrary/blob/main/docs/QUICKSTART.md#connect-a-coding-agent). Choose one connection method, not both. |
-| My agent can run shell commands but cannot register MCP tools | [Search and describe](docs/QUICKSTART.md#shell-only-agent) for one-shot metadata. To inspect images and approve an operation later, keep one [CLI session](docs/QUICKSTART.md#persistent-cli-session) open. Use a build with these commands; the original 0.10.0 release did not include them. |
+| My agent can run shell commands but cannot register MCP tools | Use [`sfl search` and `sfl describe`](docs/QUICKSTART.md#shell-only-agent) for metadata, or keep [`sfl session`](docs/QUICKSTART.md#persistent-cli-session) open to inspect images and approve operations. Install this build of the **`scientific-figure-library`** package, not a package named `sfl`. |
 
 You choose where your Library lives. Publishing a reviewed revision makes it reusable across projects; it does not publish it to GitHub. Saving an exact template into a project is a separate, confirmed action.
 
