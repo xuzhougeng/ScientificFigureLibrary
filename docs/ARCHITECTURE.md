@@ -44,3 +44,10 @@ flowchart TD
 2. 改领域定义和命令的 Agent 拥有相应领域文件；改入口/跨域组合的 Agent 单独认领组合根。UI 优先改展示和交互，不复制检索/授权规则。跨域变更点先协调，按明确路径提交。
 3. `npm run architecture:check` 防止产品源码初始化循环、后端反向导入 UI/开发代码、核心依赖外层适配器、浏览器经共享代码引入 Node 内置模块。CI 的 `npm test` 同时验证真实树和故意违反规则的小图；新增入口需解释依赖方向，不用豁免列表掩盖循环。
 4. 真正对外的格式、检索身份、历史库读取、缓存或宿主行为有变化时，先修改对应协议/契约测试。大文件本身不是提取新层的理由。
+
+## 容易混淆的实现
+
+- [普通文件替换](../src/atomic-file.ts) 不代表多文件事务，也不承诺 fsync；[Source Pack 写入](../src/source-pack-cache.ts) 面向可重建缓存，Windows 的替换回退不能用于权威状态。
+- [摘要](../src/digests.ts) 区分原始字节与规范 JSON；[Git 对象](../src/git-blob.ts) 有独立的 blob header。[目标路径](../src/native-target.ts) 的词法等价不是“两个对象实际在同一文件系统位置”的证明。
+- [终态信封](../src/tool-outcome.ts) 是对外数据定义，文本宿主仍有三种已发布布局；[发行期望清单](../scripts/standard-tool-inventory.mjs) 是独立的兼容性基准，而非另一个命令注册表。
+- [ZIP 目标](../scripts/plugin-zip-targets.mjs) 和[验证流水线](../scripts/package-host-plugin.mjs)只覆盖四种 ZIP 插件；Pi/dsh 走 npm，本地 App 另有平台运行时。比较两份**同产品版本**的构建可用 `node scripts/compare-mcp-surface.mjs <旧 dist/index.js> <新 dist/index.js>`，逐 profile 比较真实 stdio 声明；不执行这些工具。
