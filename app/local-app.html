@@ -16,10 +16,14 @@
         <button type="button" id="notice-close" class="quiet" aria-label="关闭">×</button>
       </div>
     </div>
-    <section id="update-banner" class="update-banner" role="status" aria-live="polite" hidden>
+    <section id="update-banner" class="update-banner" aria-label="客户端更新" hidden>
       <span id="update-banner-message"></span>
+      <button type="button" id="install-update" aria-describedby="update-banner-message" hidden>安装更新并重启</button>
       <a id="update-banner-release" target="_blank" rel="noopener noreferrer">查看更新</a>
       <button type="button" id="dismiss-update" class="quiet" aria-label="暂时关闭更新提示">稍后</button>
+      <div id="update-phase" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="update-progress" role="progressbar" aria-label="更新包下载进度" aria-valuemin="0" aria-valuemax="100" hidden><span id="update-progress-fill"></span></div>
+      <small id="update-progress-text" aria-hidden="true" hidden></small>
     </section>
     <section id="setup-banner" class="setup-banner" hidden><strong>尚未设置本机图库</strong><p>选择用于保存参考图和草稿的目录。已填写的表单在切换页面时会保留。</p><button data-page="settings">设置图库位置</button></section>
     <section id="favorites-page" class="local-page" hidden>

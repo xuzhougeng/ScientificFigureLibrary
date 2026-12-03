@@ -100,7 +100,7 @@ async function windowsInstaller(directory) {
   await fs.cp(path.join(root, 'desktop/windows/installer'), build, { recursive: true });
   await fs.writeFile(path.join(build, 'sfl.ico'), icoFromPng(await fs.readFile(path.join(root, 'desktop/windows/shell/winres/icon.png'))));
   const entries = (await fs.readdir(directory)).sort();
-  await fs.writeFile(path.join(build, 'payload.iss'), entries.map(entry => `Type: filesandordirs; Name: "{app}\\${entry}"\r\n`).join(''));
+  await fs.writeFile(path.join(build, 'payload.iss'), entries.map(entry => `Type: filesandordirs; Name: "{app}\\${entry}"; Check: DedicatedUpgrade\r\n`).join(''));
   const fileVersion = `${pkg.version.split(/[-+]/)[0]}.0`;
   await run(compiler, ['/Qp', `/DAppVersion=${pkg.version}`, `/DFileVersion=${fileVersion}`, `/DSourceDir=${directory}`, `/DOutputDir=${output}`, path.join(build, 'sfl.iss')]);
   const file = path.join(output, `ScientificFigureLibrary-${pkg.version}-windows-x64-setup.exe`);

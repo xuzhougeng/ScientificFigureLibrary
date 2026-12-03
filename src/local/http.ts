@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { integrationGuide, localConnection } from "./integrations.ts";
+import { createSelfUpdater } from "./self-update.ts";
 import { createClientUpdateChecker } from "./updates.ts";
 import { VERSION } from "../version.ts";
 import { createLibraryService, type LibraryService } from "../library-service.ts";
@@ -75,9 +76,11 @@ export async function startLocalHttp(options: {
   port?: number;
   allowShutdown?: boolean;
   updateChecker?: ReturnType<typeof createClientUpdateChecker>;
+  selfUpdater?: ReturnType<typeof createSelfUpdater>;
 } = {}) {
   const service = options.service ?? await createLibraryService();
-  const checkUpdates = options.updateChecker ?? createClientUpdateChecker();
+  const updater = options.selfUpdater ?? createSelfUpdater({ enabled: options.allowShutdown !== false });
+  const checkUpdates = options.updateChecker ?? createClientUpdateChecker({ offer: updater.offer });
   const token = randomBytes(32).toString("base64url");
   const cookieName = `sfl_${randomBytes(8).toString("hex")}`;
   const tickets = new Map<string, number>();
@@ -146,6 +149,7 @@ export async function startLocalHttp(options: {
         return json(response, 200, { version: VERSION, canShutdown: options.allowShutdown !== false });
       }
       if (!authorized(request)) return json(response, 401, { error: "Local client authentication required" });
+      if (request.method === "GET" && url.pathname === "/api/updates/status") return json(response, 200, updater.status());
       if (request.method === "GET" && url.pathname === "/api/bootstrap") {
         return json(response, 200, { version: VERSION, canShutdown: options.allowShutdown !== false, ...await service.local.bootstrap() });
       }
@@ -212,6 +216,18 @@ export async function startLocalHttp(options: {
         if (body.action === "clear") return json(response, 200, await service.local.clearPreviewCache());
         request.socket?.setTimeout(0);
         return json(response, 200, await service.local.prefetchPreviewCache(body.providerId));
+      }
+      if (url.pathname === "/api/updates/install") {
+        z.object({}).strict().parse(input);
+        if (options.allowShutdown === false) return json(response, 403, { error: "此客户端不允许自动安装和重启。" });
+        if (updater.busy()) return json(response, 409, { ...updater.status(), error: "已有更新正在进行。" });
+        // Only schedule shutdown after BOTH a successful handoff and flushing
+        // the acceptance response. Other HTTP clients can poll during staging.
+        const job = updater.install();
+        response.once("finish", () => { void job.then(result => {
+          if (result.phase === "restarting") setTimeout(() => { void close(); }, 450).unref();
+        }); });
+        return json(response, 202, updater.status());
       }
       if (url.pathname === "/api/updates/check") {
         const { force } = z.object({ force: z.boolean().optional().default(false) }).strict().parse(input);

@@ -3,11 +3,13 @@ import { isStrictSemVer } from "../semver.ts";
 import { VERSION } from "../version.ts";
 
 export const RELEASES_URL = "https://github.com/xuzhougeng/ScientificFigureLibrary/releases";
-const LATEST_RELEASE_URL = "https://api.github.com/repos/xuzhougeng/ScientificFigureLibrary/releases/latest";
+export const LATEST_RELEASE_URL = "https://api.github.com/repos/xuzhougeng/ScientificFigureLibrary/releases/latest";
 export type ClientUpdateResult = {
   currentVersion: string;
   checkedAt: string;
   releaseUrl: string;
+  canSelfUpdate?: boolean;
+  assetName?: string;
 } & ({ status: "available" | "current"; latestVersion: string } | { status: "error"; message: string });
 
 /** Compare a stable candidate to any installed SemVer; build metadata is ignored. */
@@ -30,6 +32,7 @@ export function createClientUpdateChecker(options: {
   fetch?: typeof fetchWithOptionalProxy;
   now?: () => number;
   timeoutMs?: number;
+  offer?: (release: unknown) => Promise<{ canSelfUpdate: true; assetName: string } | undefined>;
 } = {}) {
   const currentVersion = options.currentVersion ?? VERSION;
   const fetchRelease = options.fetch ?? fetchWithOptionalProxy;
@@ -65,8 +68,10 @@ export function createClientUpdateChecker(options: {
       const tag = typeof value.tag_name === "string" ? value.tag_name : "";
       const latestVersion = tag.replace(/^v/u, "");
       if (value.draft !== false || value.prerelease !== false || !isStrictSemVer(latestVersion) || latestVersion.trim() !== latestVersion || latestVersion.split("+")[0]!.includes("-")) throw new Error("未获得有效的稳定版本信息，请稍后重试。");
+      const available = isNewerStableVersion(latestVersion, currentVersion);
       return {
-        status: isNewerStableVersion(latestVersion, currentVersion) ? "available" : "current",
+        ...(available ? await options.offer?.(release) : {}),
+        status: available ? "available" : "current",
         currentVersion, latestVersion, checkedAt: new Date(now()).toISOString(),
         // Never open an arbitrary URL supplied by a remote response.
         releaseUrl: `${RELEASES_URL}/tag/${encodeURIComponent(tag)}`,

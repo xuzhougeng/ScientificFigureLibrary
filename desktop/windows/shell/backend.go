@@ -82,7 +82,7 @@ func backendEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if strings.EqualFold(name, "NODE_OPTIONS") || strings.EqualFold(name, "NODE_PATH") {
+		if strings.EqualFold(name, "NODE_OPTIONS") || strings.EqualFold(name, "NODE_PATH") || strings.EqualFold(name, "SFL_DESKTOP_SHELL") {
 			continue
 		}
 		out = append(out, entry)
@@ -158,7 +158,7 @@ func backendService(root string, openBrowser bool) (service, error) {
 	if !openBrowser {
 		args = append(args, "--no-open")
 	}
-	return service{name: "SFL 本地服务", command: node, args: args, dir: root, env: backendEnv(os.Environ())}, nil
+	return service{name: "SFL 本地服务", command: node, args: args, dir: root, env: append(backendEnv(os.Environ()), "SFL_DESKTOP_SHELL=windows")}, nil
 }
 
 // newKillOnCloseJob returns a job object that terminates every process in it
