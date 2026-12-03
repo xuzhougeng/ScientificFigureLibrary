@@ -16,10 +16,10 @@ Windows 默认从 PATH 查找 `node.exe`。Linux 从 PATH 查找 `node`。macOS 
 
 0.9.2 之后的版本提供 `ScientificFigureLibrary-<版本>-windows-x64-setup.exe`，内容与内置 Node 的 ZIP 相同。
 
-1. 运行安装包。只需选择是否创建桌面快捷方式，安装完成后可直接启动；不需要管理员权限。
-2. 程序安装到 `%LOCALAPPDATA%\Programs\ScientificFigureLibrary`，并在开始菜单添加「Scientific Figure Library」。
+1. 运行安装包，在「选择目标位置」页保留默认目录或浏览到其他盘。选择一个 **SFL 专用目录**：安装程序会拒绝非空的无关目录，不要选择盘符根目录、图库、工作区或其他程序所在的文件夹。无需管理员权限。
+2. 默认安装到 `%LOCALAPPDATA%\Programs\ScientificFigureLibrary`；再次安装时会沿用上次的位置。已注册的安装若要迁移到其他盘，请先卸载程序，再选择新目录安装；无需移动用户图库。安装程序会在开始菜单添加「Scientific Figure Library」。
    使用方式与下面 ZIP 中的 `SFL.exe` 相同；MCP 配置同样在「设置」中复制，指向安装目录里的 `runtime\node.exe`。
-3. 升级时直接运行新版本安装包：若程序或使用该目录 Node 的 MCP 进程正在运行，安装程序会请求关闭；旧版本的程序文件会先删除，图库、工作区和配置不受影响。
+3. 从已支持应用内更新的 `SFL.exe` 启动后，如有匹配的正式版，可在提示中选择「安装更新并重启」，无需自己下载或解压。请先保存当前工作并退出使用同一程序目录的 MCP 进程。旧客户端、安装包不匹配或校验失败时，仍可从发布页取得安装包手动升级。安装目录用于程序文件，切勿在其 `dist`、`runtime` 等子目录内存放自己的图或代码。
 4. 卸载：在「设置 → 应用 → 已安装的应用」中卸载 Scientific Figure Library。卸载只删除程序目录；用户图库、`%APPDATA%\ScientificFigureLibrary` 中的配置以及 `%LOCALAPPDATA%\ScientificFigureLibrary` 中的日志和窗口缓存会保留。
 
 安装包与 ZIP 二选一即可。需要免安装、放在固定目录，或把解压目录当作宿主插件目录使用时，选 ZIP；使用本机 Node 的 `no-node` 版只提供 ZIP。
@@ -33,6 +33,8 @@ Windows 默认从 PATH 查找 `node.exe`。Linux 从 PATH 查找 `node`。macOS 
    页面中的外部链接（如 GitHub）在默认浏览器中打开。本地服务的输出和 GitHub 超时、连接被重置等错误写入 `%LOCALAPPDATA%\ScientificFigureLibrary\logs\desktop.log`，上一次运行的日志保留为 `desktop.previous.log`；服务意外退出时会弹窗提示日志位置。
 3. 在「设置」中确认全局图库和本地工作区的绝对目录。同一页可配置系统代理和图片缓存。添加、移除或恢复 FigureYa 等来源请到「外部图库」；自己的资产在「我的图库」。默认不使用系统代理；若 Clash 等把 GitHub 解析到 198.18.x，请打开系统代理并填写本机回环地址（例如 `http://127.0.0.1:7897`）。
 4. 关闭窗口即退出：程序先请求本地服务正常结束，10 秒内未结束才强制停止。也可以使用“退出本地客户端”。在浏览器模式下，请用“退出本地客户端”结束服务。
+
+从便携包的 `SFL.exe` 启动时也可在应用内更新：新包沿用当前的 Node 模式，校验归档和文件清单后在原目录替换程序文件。请不要修改便携包的程序文件；若校验或更新失败，保留原目录，将正式 ZIP 解压到**新目录**后启动，仍可选择原有图库。
 
 `Start SFL.cmd` 仍保留，用于排查问题：它带命令行窗口启动服务，并在默认浏览器打开页面，错误直接显示在该窗口。
 `SFL.exe --browser` 强制使用默认浏览器。未签名的 `SFL.exe` 首次运行时可能出现 SmartScreen 提示。
