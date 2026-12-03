@@ -1,3 +1,4 @@
+import { actionFeedback } from "../motion.ts";
 import {
   extractImagePalette,
   formatColors,
@@ -89,11 +90,12 @@ export function mountColorPanel(options: {
   formatLabel.append(formatPicker);
   header.append(make("h3", "detail-section-title", "配色"), status, formatLabel);
 
-  const copy = async (colors: string[], what: string) => {
+  const copy = async (colors: string[], what: string, control?: HTMLElement) => {
     if (!colors.length) return;
     const text = colors.length === 1 && formatPicker.value === "hex" ? colors[0]! : formatColors(colors, formatPicker.value as ColorCopyFormat);
     try {
       await navigator.clipboard.writeText(text);
+      if (control) actionFeedback(control, "copied");
       status.textContent = `已复制${what}：${text.length > 60 ? `${text.slice(0, 60)}…` : text}`;
     } catch {
       status.textContent = `无法写入剪贴板。${what}：${text}`;
@@ -107,7 +109,7 @@ export function mountColorPanel(options: {
     control.style.color = inkFor(hex);
     control.textContent = hex;
     control.title = detail ? `${hex} · ${detail}（点击复制）` : `${hex}（点击复制）`;
-    control.addEventListener("click", () => void copy([hex], "颜色"));
+    control.addEventListener("click", () => void copy([hex], "颜色", control));
     return control;
   };
   const group = (title: string, hint?: string) => {
@@ -122,7 +124,7 @@ export function mountColorPanel(options: {
   const copyAll = (heading: HTMLElement, colors: () => string[], what: string) => {
     const control = make("button", "color-copy-all", "复制全部");
     control.type = "button";
-    control.addEventListener("click", () => void copy(colors(), what));
+    control.addEventListener("click", () => void copy(colors(), what, control));
     heading.append(control);
     return control;
   };
@@ -232,8 +234,9 @@ export function mountColorPanel(options: {
     const size = LOUPE_PIXELS * LOUPE_SCALE;
     const left = event.clientX - box.left + preview.scrollLeft + 18;
     const top = event.clientY - box.top + preview.scrollTop + 18;
-    loupe.style.left = `${Math.min(left, preview.scrollLeft + box.width - size - 12)}px`;
-    loupe.style.top = `${Math.min(top, preview.scrollTop + box.height - size - 34)}px`;
+    const x = Math.max(preview.scrollLeft, Math.min(left, preview.scrollLeft + box.width - size - 12));
+    const y = Math.max(preview.scrollTop, Math.min(top, preview.scrollTop + box.height - size - 34));
+    loupe.style.transform = `translate3d(${x}px,${y}px,0)`;
     loupe.hidden = false;
   };
   const onClick = (event: MouseEvent) => {

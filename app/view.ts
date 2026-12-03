@@ -1,3 +1,4 @@
+import { bumpCount, cardImage, pageChanged } from "./motion.ts";
 import type { SearchMatchField } from "../src/types.ts";
 import { formatCatalogProse } from "../src/catalog-prose.ts";
 import { markdownPlainText, resolveFigureDescription } from "../src/figure-description.ts";
@@ -32,22 +33,32 @@ export function mountExactPreviewImage(options: {
 }) {
   const image = options.document.createElement("img");
   image.dataset.exactPreview = "true";
+  image.dataset.imageState = "pending";
   image.alt = options.alt;
   image.decoding = "async";
   options.elements.confirmButton.disabled = true;
   image.addEventListener("load", () => {
     if (image.parentElement !== options.elements.preview) return;
+    if (options.elements.preview.dataset.handoff && (!image.complete || !image.naturalWidth || !image.naturalHeight)) return;
+    image.dataset.imageState = "ready";
+    options.elements.preview.querySelector("[data-preview-placeholder]")?.remove();
+    delete options.elements.preview.dataset.handoff;
     options.elements.confirmButton.disabled = false;
     options.onLoaded();
   });
   image.addEventListener("error", () => {
     if (image.parentElement !== options.elements.preview) return;
+    image.dataset.imageState = "failed";
+    if (options.elements.preview.dataset.handoff) image.hidden = true;
     options.elements.confirmButton.disabled = true;
     options.onError();
   });
   image.src = options.dataUrl;
   options.elements.preview.classList.remove("detail-preview-pending");
-  options.elements.preview.replaceChildren(image);
+  const placeholder = options.elements.preview.querySelector<HTMLImageElement>("[data-preview-placeholder]");
+  if (placeholder) options.elements.preview.dataset.handoff = "pending";
+  else delete options.elements.preview.dataset.handoff;
+  options.elements.preview.replaceChildren(...(placeholder ? [placeholder, image] : [image]));
   return image;
 }
 
@@ -209,7 +220,7 @@ function appendPreviewImage(
     image.decoding = "async";
     if (size === "thumbnail") image.loading = "lazy";
     image.addEventListener("error", () => image.replaceWith(element(document, "span", "preview-status", "缩略图暂不可用")), { once: true });
-    image.src = source;
+    cardImage(image, source, candidate.previewUrl ?? candidate.previewSha256 ?? candidate.candidateId);
     container.append(image);
     return;
   }
@@ -328,6 +339,7 @@ export function renderCandidateCards(options: {
     };
     const updateSelection = (selected: boolean) => {
       if (selected && options.allowSelect?.(candidate) === false) { applySelected(false); return; }
+      if (selected) selectBadge.dataset.selectionChange = "added";
       applySelected(selected);
       options.onToggleSelect?.(candidate, selected);
     };
@@ -354,6 +366,7 @@ export function renderCandidateCards(options: {
     fragment.append(card);
   }
   cards.replaceChildren(fragment);
+  pageChanged(cards, result.resultSetId, result.pagination.pageIndex);
   return byId;
 }
 
@@ -663,11 +676,10 @@ export function renderPlotSetBar(options: {
   bar.hidden = false;
   bar.dataset.selected = selectedCount > 0 ? "true" : "false";
   countLabel.textContent = `已选 ${selectedCount} 个模板`;
-  countLabel.classList.remove("count-bump");
-  if (options.animateCount) {
-    void countLabel.offsetWidth;
-    countLabel.classList.add("count-bump");
-  }
+  const changed = countLabel.dataset.count !== String(selectedCount);
+  countLabel.dataset.count = String(selectedCount);
+  countLabel.classList.toggle("count-bump", Boolean(changed && options.animateCount));
+  if (changed && options.animateCount) bumpCount(countLabel);
   submit.disabled = !canSubmit || selectedCount < 1 || selectedCount > 8;
   setButtonContent(
     submit,

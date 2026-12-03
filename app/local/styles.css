@@ -11,8 +11,8 @@ body.local-client { min-width: 320px; background: #f6f7f4; color: #23382d; color
 .local-main { margin-left: 232px; max-width: 1680px; padding: 36px clamp(24px, 3.2vw, 56px) 64px; }
 .local-header { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 32px; }
 .local-header h1 { margin: 6px 0 0; font-size: clamp(26px, 2.2vw, 34px); line-height: 1.3; letter-spacing: -.02em; font-weight: 650; }
-.local-client button { width: auto; margin-top: 0; flex: 0 0 auto; cursor: pointer; border: 1px solid #246c4e; background: #246c4e; color: #fff; padding: 10px 17px; border-radius: 7px; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.5; transition: background .15s; }
-.local-client button:hover { filter: brightness(.96); }
+.local-client button { width: auto; margin-top: 0; flex: 0 0 auto; cursor: pointer; border: 1px solid #246c4e; background: #246c4e; color: #fff; padding: 10px 17px; border-radius: 7px; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.5; transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+@media (hover: hover) { .local-client button:hover:not(:disabled) { border-color: #63947b; } }
 .local-client button:disabled { opacity: .45; cursor: default; }
 .local-client button.quiet, .local-client .pagination button { background: #fff; border-color: #d2ddd2; color: #405b46; }
 .local-client input:not([type=checkbox]), .local-client textarea, .local-client select { width: 100%; border: 1px solid #cdd8cf; background: #fff; border-radius: 9px; padding: 11px 13px; min-width: 0; color: #23382d; font: inherit; font-size: 14px; }
@@ -125,7 +125,7 @@ html.dialog-open .local-main { overflow: hidden; }
 .local-dialog { width: min(700px, 94vw); max-height: 88vh; overflow: auto; overscroll-behavior: contain; border: 1px solid #d9e2d7; border-radius: 15px; padding: 30px; color: #23382d; background: #fff; }
 .gallery-pagination { margin: 12px 0 8px; }
 #local-pagination { margin-top: 22px; }
-.local-dialog::backdrop, .candidate-dialog::backdrop { background: #172b2155; backdrop-filter: blur(3px); }
+.local-dialog::backdrop, .candidate-dialog::backdrop { background: #172b2155; }
 .local-dialog h2 { font-size: 21px; margin: 0 0 20px; }
 .local-dialog pre { font-size: 11px; overflow: auto; max-height: 280px; background: #f4f6f2; padding: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .local-dialog details { margin: 18px 0; color: #708072; font-size: 12px; }
@@ -215,9 +215,6 @@ html.dialog-open .local-main { overflow: hidden; }
   .path-picker input, .provider-replace input { flex-basis: 100%; }
   .dialog-actions { flex-wrap: wrap; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .local-client *, .local-client *::before, .local-client *::after { animation: none !important; transition: none !important; }
-}
 
 .local-client .card[data-selected="true"] { border-color: #246c4e; background: #eef7f1; }
 .reference-card-state { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf0ec; }
@@ -233,7 +230,7 @@ html.dialog-open .local-main { overflow: hidden; }
 .reference-status-light::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #98a19d; box-shadow: 0 0 0 4px #98a19d15; }
 .reference-status-light.is-image::before { background: #b77c20; box-shadow: 0 0 0 4px #b77c2015; }
 .reference-status-light.is-ready::before { background: #2b875e; box-shadow: 0 0 0 4px #2b875e15; }
-.reference-status-light::after, .reference-icon-action[data-tooltip]::after { content: attr(data-tooltip); pointer-events: none; position: absolute; bottom: calc(100% + 9px); left: 0; z-index: 5; width: max-content; max-width: 210px; white-space: normal; padding: 8px 10px; border-radius: 7px; background: #263f32; color: white; font: 12px/1.5 var(--font-sans, sans-serif); box-shadow: 0 4px 14px #17362624; opacity: 0; transform: translateY(3px); transition: opacity .12s, transform .12s; }
+.reference-status-light::after, .reference-icon-action[data-tooltip]::after { content: attr(data-tooltip); pointer-events: none; position: absolute; bottom: calc(100% + 9px); left: 0; z-index: 5; width: max-content; max-width: 210px; white-space: normal; padding: 8px 10px; border-radius: 7px; background: #263f32; color: white; font: 12px/1.5 var(--font-sans, sans-serif); box-shadow: 0 4px 14px #17362624; opacity: 0; transform: translateY(3px); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease); }
 .reference-status-light:hover::after, .reference-status-light:focus-visible::after, .reference-icon-action:hover::after, .reference-icon-action:focus-visible::after { opacity: 1; transform: translateY(0); }
 .reference-icon-action { position: relative; }
 /* Keep tooltip positioning identical before and during hover. A filter creates a containing block. */
@@ -326,7 +323,7 @@ html.dialog-open .local-main { overflow: hidden; }
 .color-code-body { display: grid; gap: 9px; }
 .detail-preview { position: relative; }
 .detail-preview.color-picking img { cursor: crosshair; }
-.color-loupe { position: absolute; z-index: 3; display: grid; gap: 3px; padding: 4px; border: 1px solid #1d2a2333; border-radius: 8px; background: #fff; box-shadow: 0 6px 18px #1d2a2333; pointer-events: none; }
+.color-loupe { position: absolute; top: 0; left: 0; z-index: 3; display: grid; gap: 3px; padding: 4px; border: 1px solid #1d2a2333; border-radius: 8px; background: #fff; box-shadow: 0 6px 18px #1d2a2333; pointer-events: none; }
 .color-loupe[hidden] { display: none; }
 .color-loupe canvas { display: block; border-radius: 4px; }
 .color-loupe-label { text-align: center; color: #1d2a23; font: 600 12px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -334,4 +331,25 @@ html.dialog-open .local-main { overflow: hidden; }
 /* A card image is only a placeholder while the exact transport is verified. */
 .detail-preview-pending:has([data-preview-placeholder])::before { display: none; }
 .detail-preview-pending [data-preview-placeholder] { opacity: .72; object-fit: contain; }
-@media (prefers-reduced-motion: reduce) { .detail-preview-pending::before { animation: none; } }
+
+
+.local-client .local-page:not([hidden]), .local-selection:not([hidden]) { animation: sfl-sheet var(--motion-normal) var(--motion-ease); }
+.local-selection #selection-count { display: inline-block; }
+.local-client .local-dialog[open] { animation: sfl-sheet var(--motion-sheet) var(--motion-ease); }
+.cache-task-panel [data-task-state="completed"] { border-left: 2px solid var(--sfl-brand-color); }
+.cache-task-panel [data-task-state="failed"] { border-left: 2px solid #a14430; }
+.cache-task-panel:not([hidden]) { animation: sfl-drawer var(--motion-sheet) var(--motion-ease); }
+.local-client button[data-feedback] { color: #18583e; background-color: #e0f0e6; outline: 1px solid #509470; outline-offset: -1px; }
+.local-client button[data-feedback="removed"] { color: #4b5760; background-color: #edf0f2; outline-color: #74848f; }
+.local-client button[data-feedback="error"] { color: #8a321f; background-color: #fce9df; }
+.local-client button[data-feedback]:focus-visible { outline: 3px solid var(--sfl-focus-ring); outline-offset: 2px; }
+.local-client .color-swatch[data-feedback] { outline-width: 2px; }
+#update-progress { flex: 1 1 14rem; min-width: 6rem; height: 6px; overflow: hidden; border-radius: 6px; background: #dce6df; }
+#update-progress-fill { display: block; width: 100%; height: 100%; background-color: var(--sfl-brand-color); transform: scaleX(0); transform-origin: left center; transition: transform var(--motion-normal) linear; }
+#update-phase { flex-basis: 100%; color: #43584b; }
+#update-phase:empty { display: none; }
+#update-progress-text { font-variant-numeric: tabular-nums; }
+#install-update:focus-visible { outline: 3px solid var(--sfl-focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .local-client *, .local-client *::before, .local-client *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

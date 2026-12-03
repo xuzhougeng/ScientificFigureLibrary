@@ -1,3 +1,4 @@
+import { actionFeedback, bumpCount, cardImage, clearFeedback, motion, shiftIn } from "../motion.ts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SFL_BRAND_ICON_DATA_URI } from "../brand.ts";
 import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, renderCandidateCards, type DetailViewElements } from "../view.ts";
@@ -64,7 +65,7 @@ let cacheGalleries: Array<Record<string, unknown>> = [];
 let galleryCacheStatuses: Record<string, Record<string, unknown>> = {};
 let statusLoaded = false;
 let statusPromise: Promise<void> | undefined;
-let noticeTimer = 0;
+let noticeTimer = 0, noticeVersion = 0;
 (el<HTMLImageElement>("local-logo")).src = SFL_BRAND_ICON_DATA_URI;
 
 const tagUI = createCustomTagUI(document, api, async () => {
@@ -83,16 +84,23 @@ el("library-custom-tag").onchange = () => void run(loadLibrary);
 function hideNotice() {
   window.clearTimeout(noticeTimer);
   noticeTimer = 0;
-  el("notice").hidden = true;
+  const target = el("notice");
+  const version = ++noticeVersion;
+  const finish = () => { if (version === noticeVersion) target.hidden = true; };
+  const exit = motion(target, [{ opacity: 1 }, { opacity: 0 }], "fast");
+  if (exit) void exit.finished.then(finish, () => {}); else finish();
 }
 
 function notify(message: string, error = false) {
   const target = el("notice");
+  ++noticeVersion;
+  clearFeedback(button("notice-copy"));
   el("notice-message").textContent = message;
   target.classList.toggle("error", error);
   button("notice-copy").hidden = !error;
   button("notice-copy").textContent = "复制";
   target.hidden = false;
+  motion(target, [{ opacity: .55, translate: `0 ${error ? -3 : 4}px` }, { opacity: 1, translate: "0 0" }], "fast");
   window.clearTimeout(noticeTimer);
   noticeTimer = 0;
   if (!error) noticeTimer = window.setTimeout(() => { if (!target.classList.contains("error")) hideNotice(); }, 4000);
@@ -204,6 +212,7 @@ function favoriteButton(candidate: Candidate, resultSetId: string) {
       ? { action: "remove", id: existing.id }
       : { action: "add", resultSetId, candidateId: candidate.candidateId });
     setFavorites(response);
+    actionFeedback(control, existing ? "removed" : "saved");
   }, true);
   control.classList.add("favorite-toggle");
   control.dataset.favoriteSelector = key;
@@ -260,7 +269,11 @@ input("favorites-query").addEventListener("input", renderFavorites);
 
 function refreshSelection() {
   el("selection-bar").hidden = browsing.selection.size === 0;
-  el("selection-count").textContent = `已选择 ${browsing.selection.size} 张参考`;
+  const count = el("selection-count"), value = String(browsing.selection.size);
+  if (count.dataset.count !== value) {
+    count.dataset.count = value; count.textContent = `已选择 ${value} 张参考`;
+    if (browsing.selection.size) bumpCount(count);
+  }
 }
 async function refreshReferenceCards(current: SearchResult) {
   const id = ++badgeRequest;
@@ -276,7 +289,7 @@ async function refreshReferenceCards(current: SearchResult) {
     area.append(referenceStatusIcons(state, candidate));
     area.append(referenceStatusFacts(state, candidate));
     const control = action("复制绘图提示词", async () => {
-      await copyOrCacheReferences([candidate], current.resultSetId);
+      if (await copyOrCacheReferences([candidate], current.resultSetId) === "copied") actionFeedback(control, "copied");
     });
     control.addEventListener("click", (event) => event.stopPropagation());
     setButtonContent(control, "copy", "复制绘图提示词", { iconOnly: true });
@@ -343,6 +356,7 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
     try {
       const outcome = await copyOrCacheReferences([candidate], parsed.resultSetId, refreshDetailState, () => view.dialog.open);
       if (!view.dialog.open) return;
+      if (outcome === "copied") actionFeedback(copy, "copied");
       view.status.textContent = outcome === "copied"
         ? "已复制提示词。AI 无法读取本机文件时，请上传提示词列出的材料。"
         : "未缓存的参考包需要先下载固定版本，完成后会复制提示词。";
@@ -363,6 +377,7 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
       context.drawImage(image, 0, 0);
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("图片转换失败")), "image/png"));
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      actionFeedback(copyImage, "copied");
       view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
     } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
   }, true);
@@ -396,13 +411,18 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
   refreshDetailState();
   return view;
 }
-function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement) {
+function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement, offset = 0) {
   const view = openLocalDetail(parsed, candidate, opener, () => queueMicrotask(() => {
     if (!document.querySelector("dialog[open]") && page === "discover" && opener.isConnected) {
       opener.scrollIntoView?.({ block: "nearest" });
     }
   }));
-  mountDetailNavigation(view.dialog, parsed.candidates.indexOf(candidate), parsed.candidates.length, index => {
+  const currentIndex = parsed.candidates.indexOf(candidate);
+  if (offset) {
+    view.dialog.dataset.stepped = "true";
+    shiftIn(view.dialog.querySelector<HTMLElement>(".detail-main")!, offset);
+  }
+  mountDetailNavigation(view.dialog, currentIndex, parsed.candidates.length, index => {
     if (page !== "discover" || !browsing.isShowing(parsed)) return;
     const next = parsed.candidates[index];
     const card = next && cardsById.get(next.candidateId);
@@ -412,7 +432,7 @@ function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: H
     // opens a fresh preview; a late receipt cannot become its save action.
     view.dialog.addEventListener("close", () => {
       if (page === "discover" && browsing.isShowing(parsed) && nextOpener.isConnected && !document.querySelector("dialog[open]")) {
-        openGalleryDetail(parsed, next, nextOpener);
+        openGalleryDetail(parsed, next, nextOpener, index > currentIndex ? 8 : -8);
       }
     }, { once: true });
     view.dialog.close();
@@ -971,6 +991,7 @@ async function bindDirectory(kind: BindingKind) {
 let libraryLayout = "gallery";
 try { libraryLayout = localStorage.getItem("sfl-library-layout") === "list" ? "list" : "gallery"; } catch { /* Storage may be unavailable. */ }
 function applyLibraryLayout() {
+  if (el("library-items").dataset.layout && el("library-items").dataset.layout !== libraryLayout) shiftIn(el("library-items"));
   el("library-items").dataset.layout = libraryLayout;
   button("library-gallery").setAttribute("aria-pressed", String(libraryLayout === "gallery"));
   button("library-list").setAttribute("aria-pressed", String(libraryLayout === "list"));
@@ -989,7 +1010,7 @@ function mountLibraryThumbnail(preview: HTMLElement) {
   image.alt = preview.getAttribute("aria-label")?.replace(/^查看 /u, "") ?? "";
   image.onerror = () => { preview.textContent = "图片无法显示，点击查看与管理"; };
   preview.replaceChildren(image);
-  image.src = preview.dataset.thumbnail;
+  cardImage(image, preview.dataset.thumbnail, preview.dataset.thumbnail);
 }
 async function loadLibrary(refreshTags = true) {
   const id = ++libraryRequest;
@@ -1188,6 +1209,7 @@ el("discover-page").addEventListener("click", (event) => {
       if (!result?.pagination.nextCursor || el("cards").getAttribute("aria-busy") === "true") return;
       const request = galleryRequest;
       const nextButtons = [...document.querySelectorAll<HTMLButtonElement>(".page-next")];
+      el("cards").setAttribute("aria-busy", "true");
       nextButtons.forEach(control => { control.disabled = true; });
       try {
         const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor, thumbnailDelivery: "lazy" });
@@ -1195,6 +1217,7 @@ el("discover-page").addEventListener("click", (event) => {
         displayResult(response);
         el("results-heading").scrollIntoView({ block: "start" });
       } finally {
+        if (request === galleryRequest) el("cards").setAttribute("aria-busy", "false");
         nextButtons.forEach(control => { control.disabled = !browsing.current?.pagination.nextCursor; });
       }
     });
@@ -1228,7 +1251,9 @@ form("add-provider-form").addEventListener("submit", (event) => {
   });
 });
 form("import-form").addEventListener("submit", (event) => { event.preventDefault(); void run(importAsset, form("import-form").querySelector<HTMLButtonElement>("button[type=submit]")!); });
-button("copy-selection").onclick = () => void run(async () => { await copyOrCacheReferences([...browsing.selection.values()]); }, button("copy-selection"));
+button("copy-selection").onclick = () => void run(async () => {
+  if (await copyOrCacheReferences([...browsing.selection.values()]) === "copied") actionFeedback(button("copy-selection"), "copied");
+}, button("copy-selection"));
 const planDialog = dialog("plan-dialog");
 planDialog.addEventListener("cancel", event => { if (planDialog.getAttribute("aria-busy") === "true") event.preventDefault(); });
 button("plan-apply").onclick = async () => {
@@ -1283,6 +1308,7 @@ form("materialize-form").addEventListener("submit", event => {
 });
 button("copy-mcp").onclick = () => void run(async () => {
   await navigator.clipboard.writeText(JSON.stringify(await api("connection"), null, 2));
+  actionFeedback(button("copy-mcp"), "copied");
   notify("已复制使用当前运行时的 MCP 配置。");
 }, button("copy-mcp"));
 button("notice-close").onclick = (event) => {
@@ -1294,19 +1320,21 @@ button("notice-copy").onclick = (event) => {
   event.preventDefault();
   event.stopPropagation();
   const text = el("notice-message").textContent ?? "";
-  const control = button("notice-copy");
+  const control = button("notice-copy"), version = noticeVersion;
+  const restore = () => { control.textContent = "复制"; };
   void navigator.clipboard.writeText(text).then(() => {
-    control.textContent = "已复制";
-    window.setTimeout(() => { if (control.textContent === "已复制") control.textContent = "复制"; }, 1500);
+    if (version !== noticeVersion) return;
+    control.textContent = "已复制"; actionFeedback(control, "copied", restore);
   }).catch(() => {
-    control.textContent = "复制失败";
-    window.setTimeout(() => { if (control.textContent === "复制失败") control.textContent = "复制"; }, 1500);
+    if (version !== noticeVersion) return;
+    control.textContent = "复制失败"; actionFeedback(control, "error", restore);
   });
 };
 button("copy-cache-path").onclick = () => void run(async () => {
   const directory = el("preview-cache-directory").textContent?.trim();
   if (!directory) throw new Error("还没有缓存目录");
   await navigator.clipboard.writeText(directory);
+  actionFeedback(button("copy-cache-path"), "copied");
   notify("已复制缓存路径。");
 }, button("copy-cache-path"));
 button("clear-cache").onclick = () => void run(async () => {
@@ -1355,7 +1383,8 @@ void run(connect);
 function copyBlock(title: string, value: string, format = "") {
   const block = node("section", "", "integration-code");
   block.append(node("h3", title + (format ? ` · ${format}` : "")), node("pre", value));
-  block.append(action("复制", async () => { await navigator.clipboard.writeText(value); notify(`已复制${title}。`); }, true));
+  const copy = action("复制", async () => { await navigator.clipboard.writeText(value); actionFeedback(copy, "copied"); notify(`已复制${title}。`); }, true);
+  block.append(copy);
   return block;
 }
 async function loadIntegrations() {

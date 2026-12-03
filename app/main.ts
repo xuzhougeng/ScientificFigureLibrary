@@ -246,6 +246,7 @@ function updatePagination(result: SearchResult) {
 
 function render(result: SearchResult, change: "page" | "thumbnails" = "page") {
   if (change === "page" && activeDetail?.dialog.open) activeDetail.dialog.close();
+  if (change === "page") cards.setAttribute("aria-busy", "false");
   browsing.show(result);
   root.dataset.setupRequired = "false";
   heading.textContent = welcomeTitle;
@@ -528,6 +529,7 @@ async function loadNextPage() {
   const from = browsing.current;
   if (!from?.pagination.nextCursor || !serverToolsAvailable()) return;
   next.disabled = true;
+  cards.setAttribute("aria-busy", "true");
   status.textContent = "正在 App 内加载下一页候选缩略图…";
   try {
     const result = await app.callServerTool({
@@ -546,7 +548,7 @@ async function loadNextPage() {
     console.error(error);
     next.disabled = false;
     status.textContent = "下一页加载失败或结果集已变化；请回到对话重新搜索。";
-  }
+  } finally { if (browsing.isShowing(from)) cards.setAttribute("aria-busy", "false"); }
 }
 
 function loadPreviousPage() {

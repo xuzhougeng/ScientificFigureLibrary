@@ -3,7 +3,12 @@ import AppKit
 
 let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 
+private func feedbackAnimation(reduceMotion: Bool) -> Animation? {
+    reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.18)
+}
+
 @MainActor struct RootView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: LibraryModel
     var currentSection: Section {
         model.section ?? Section(rawValue: UserDefaults.standard.string(forKey: "SFLSelectedSection") ?? "") ?? .discover
@@ -21,16 +26,26 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                     if model.libraryBinding.bound == false && (currentSection == .library || currentSection == .add) {
                         HStack { Label("先设置保存参考图和草稿的图库位置", systemImage: "folder.badge.gearshape"); Spacer(); Button("设置图库位置") { model.section = .settings } }.padding().background(libraryGreen.opacity(0.10))
                     }
-                    if model.showUpdateBanner {
-                        HStack {
-                            Text("SFL \(model.clientUpdate["latestVersion"].string) 已发布，当前版本为 \(model.clientVersion)。")
-                            Spacer()
-                            if let url = URL(string: model.clientUpdate["releaseUrl"].string) { Link("查看更新", destination: url) }
-                            Button("稍后") { model.dismissedUpdateVersion = model.clientUpdate["latestVersion"].string }
-                                .accessibilityLabel("暂时关闭更新提示")
-                        }.padding().background(libraryGreen.opacity(0.10))
+                    VStack(alignment: .leading, spacing: 0) {
+                        if model.showUpdateBanner {
+                            HStack {
+                                Text("SFL \(model.clientUpdate["latestVersion"].string) 已发布，当前版本为 \(model.clientVersion)。")
+                                Spacer()
+                                if let url = URL(string: model.clientUpdate["releaseUrl"].string) { Link("查看更新", destination: url) }
+                                Button("稍后") { model.dismissedUpdateVersion = model.clientUpdate["latestVersion"].string }
+                                    .accessibilityLabel("暂时关闭更新提示")
+                            }
+                            .padding().background(libraryGreen.opacity(0.10))
+                            .transition(.opacity)
+                        }
+                        if !model.message.isEmpty {
+                            Text(model.message).font(.callout).foregroundStyle(.secondary)
+                                .padding(.horizontal).padding(.top, 8)
+                                .transition(.opacity)
+                        }
                     }
-                    if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 8) }
+                    .animation(feedbackAnimation(reduceMotion: reduceMotion), value: model.showUpdateBanner)
+                    .animation(feedbackAnimation(reduceMotion: reduceMotion), value: model.message.isEmpty)
                     switch currentSection {
                     case .discover: DiscoverView(model: model)
                     case .favorites: FavoritesView(model: model)
@@ -126,6 +141,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
 }
 
 @MainActor struct DiscoverView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: LibraryModel
     var candidates: [JSON] { model.result["candidates"].array }
     var hasSearchFilters: Bool { !model.provider.isEmpty || !model.customTagFilter.isEmpty || !model.dataProfile.isEmpty }
@@ -189,25 +205,40 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                                 Button { model.openGalleryCandidate(candidate) } label: {
                                     Group { if let image = model.thumbnail(candidate) { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity).frame(height: 170).background(Color.white)
                                 }.buttonStyle(.plain).help("查看详情")
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text(candidate["title"].string).font(.headline).lineLimit(3)
-                                    Text(candidate["sourceLabel"].string).font(.caption).foregroundStyle(libraryGreen)
-                                    Text(candidate["application"].string).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
+                                Button {
                                     let id = candidate["candidateId"].string
                                     if selected { model.selectedReferences.removeValue(forKey: id) }
                                     else if model.selectedReferences.count < 24 { model.selectedReferences[id] = candidate }
                                     else { model.error = "一次最多选择 24 个参考。" }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(candidate["title"].string).font(.headline).lineLimit(3)
+                                        Text(candidate["sourceLabel"].string).font(.caption).foregroundStyle(libraryGreen)
+                                        Text(candidate["application"].string).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? libraryGreen.opacity(0.12) : Color(NSColor.controlBackgroundColor))
+                            .background((selected ? libraryGreen.opacity(0.12) : Color(NSColor.controlBackgroundColor))
+                                .animation(feedbackAnimation(reduceMotion: reduceMotion), value: selected))
                             .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? libraryGreen : Color.clear, lineWidth: 2))
+                            .overlay(alignment: .topTrailing) {
+                                RoundedRectangle(cornerRadius: 12).stroke(selected ? libraryGreen : Color.clear, lineWidth: 2)
+                                    .overlay(alignment: .topTrailing) {
+                                        if selected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.white, libraryGreen).padding(6)
+                                                .transition(.opacity)
+                                        }
+                                    }
+                                    .animation(feedbackAnimation(reduceMotion: reduceMotion), value: selected)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                             .contextMenu { Button("复制精确引用") { copyText(object(["title": candidate["title"], "providerId": candidate["providerId"], "exactSelector": candidate["exactSelector"]]).pretty) } }
                             CustomTagControl(model: model, providerId: candidate["providerId"].string, templateId: candidate["templateId"].string, title: candidate["title"].string, target: object(["resultSetId": model.result["resultSetId"], "candidateId": candidate["candidateId"]]))
                             HStack {
@@ -215,6 +246,7 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                                 Spacer()
                                 let status = model.referenceStates[candidate["candidateId"].string] ?? .null
                                 ReferenceStateIcons(status: status, candidate: candidate)
+                                    .animation(feedbackAnimation(reduceMotion: reduceMotion), value: referenceStatusLabel(status, candidate: candidate))
                                 Button { model.perform { try await model.copyOrCache([candidate], resultSetId: model.result["resultSetId"].string) } } label: { Label("复制绘图提示词", systemImage: "doc.on.doc").labelStyle(.iconOnly) }
                                     .help("复制绘图提示词")
                                     .disabled(status["archive"].string == "not_applicable" || !candidate["materializable"].bool)

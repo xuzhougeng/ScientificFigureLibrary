@@ -61,7 +61,7 @@ extension LibraryModel {
         try await copyReadyPrompts([candidate], resultSetId: resultSetId)
     }
     func copyOrCache(_ candidates: [JSON], resultSetId: String) async throws {
-        guard !candidates.isEmpty, candidates.count <= 12 else { throw LocalError(message: "请选择 1–12 个参考。") }
+        guard !candidates.isEmpty, candidates.count <= 24 else { throw LocalError(message: "请选择 1–24 个参考。") }
         let response = try await backend.request("reference-cache/status", object(["resultSetId": text(resultSetId), "candidateIds": .array(candidates.map { $0["candidateId"] })]))
         var needsCache: [JSON] = []
         for candidate in candidates {

@@ -3,6 +3,11 @@
   --sfl-brand-color: #246C4E;
   --sfl-brand-color-strong: #18583e;
   --sfl-focus-ring: #0b7ad1;
+  --motion-press: 90ms;
+  --motion-fast: 150ms;
+  --motion-normal: 200ms;
+  --motion-sheet: 240ms;
+  --motion-ease: cubic-bezier(.2,.7,.2,1);
   --sfl-icon-size: 1rem;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
@@ -100,7 +105,7 @@ footer {
   background: var(--color-background-secondary, #fff);
   box-shadow: 0 4px 16px rgb(20 45 32 / 7%);
   cursor: pointer;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
 }
 
 .card:hover:not([data-selected="true"]),
@@ -176,7 +181,7 @@ footer {
   color: white;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease;
+  transition: opacity var(--motion-fast) ease;
 }
 
 .preview-button:hover .preview-open-indicator,
@@ -598,7 +603,6 @@ html.dialog-open body {
 
 .candidate-dialog::backdrop {
   background: rgb(10 25 17 / 58%);
-  backdrop-filter: blur(2px);
 }
 
 .detail-panel {
@@ -933,7 +937,7 @@ html.dialog-open body {
   cursor: pointer;
   font-size: 0.78rem;
   font-weight: 700;
-  transition: border-color 140ms ease, color 140ms ease;
+  transition: border-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .candidate-select:hover,
@@ -986,24 +990,7 @@ html.dialog-open body {
   white-space: nowrap;
 }
 
-.plot-set-count.count-bump {
-  animation: sfl-count-bump 380ms ease;
-}
 
-@keyframes sfl-count-bump {
-  0% {
-    transform: scale(1);
-  }
-
-  40% {
-    transform: scale(1.16);
-    color: var(--sfl-brand-color);
-  }
-
-  100% {
-    transform: scale(1);
-  }
-}
 
 .toast-region {
   position: fixed;
@@ -1026,7 +1013,7 @@ html.dialog-open body {
   font-size: 0.8rem;
   font-weight: 700;
   box-shadow: 0 12px 30px rgb(10 25 17 / 30%);
-  animation: sfl-toast-in 180ms ease;
+  animation: sfl-toast-in var(--motion-normal) var(--motion-ease);
 }
 
 @keyframes sfl-toast-in {
@@ -1170,9 +1157,6 @@ html.dialog-open body {
     border-color: #3fae7c;
   }
 
-  html:not([data-theme]) .plot-set-count.count-bump {
-    animation-name: sfl-count-bump-dark;
-  }
 
   html:not([data-theme]) .selection-toast {
     background: #e9f4ee;
@@ -1274,9 +1258,6 @@ html[data-theme="dark"] .plot-set-bar[data-selected="true"] {
   border-color: #3fae7c;
 }
 
-html[data-theme="dark"] .plot-set-count.count-bump {
-  animation-name: sfl-count-bump-dark;
-}
 
 html[data-theme="dark"] .selection-toast {
   background: #e9f4ee;
@@ -1284,20 +1265,6 @@ html[data-theme="dark"] .selection-toast {
   color: #142019;
 }
 
-@keyframes sfl-count-bump-dark {
-  0% {
-    transform: scale(1);
-  }
-
-  40% {
-    transform: scale(1.16);
-    color: #72d7b1;
-  }
-
-  100% {
-    transform: scale(1);
-  }
-}
 
 html[data-theme="dark"] .plot-set-bar,
 html[data-theme="dark"] .pip-summary,
@@ -1331,9 +1298,8 @@ html[data-theme="dark"] .warning-list {
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    transition: none !important;
+    animation: none !important;
   }
 }
 
@@ -1350,3 +1316,27 @@ html[data-theme="dark"] .warning-list {
 .plotting-tips p { line-height: 1.65; }
 .plotting-tips blockquote { margin: 12px 0; padding-left: 14px; border-left: 3px solid #229577; }
 #app[data-display-mode="pip"] .plotting-tips { display: none; }
+
+/* Common state transitions for the local gallery and the embedded MCP App. */
+button { transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .card:hover { transform: translate3d(0,-1px,0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button:active:not(:disabled) { transform: scale(.98); transition-duration: var(--motion-press); }
+}
+.card[data-selected="true"] [data-selection-change="added"] { animation: sfl-badge var(--motion-fast) var(--motion-ease); }
+@keyframes sfl-badge { from { opacity: .4; transform: scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes sfl-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sfl-sheet { from { opacity: 0; transform: translate3d(0,7px,0); } to { opacity: 1; transform: none; } }
+@keyframes sfl-drawer { from { opacity: .5; transform: translate3d(8px,0,0); } to { opacity: 1; transform: none; } }
+.cards { opacity: 1; }
+.cards[aria-busy="true"]:not(:empty) { opacity: .65; transition: opacity var(--motion-fast) ease 110ms; }
+/* Busy is applied after the threshold; clearing the attribute immediately restores contrast. */
+.cards:not([aria-busy="true"]) { transition: none; }
+img[data-image-state="pending"] { opacity: 0; }
+img[data-image-state="ready"] { animation: sfl-fade-in var(--motion-normal) ease; }
+.detail-preview[data-handoff="pending"] > img { grid-area: 1 / 1; }
+.detail-preview [data-preview-placeholder] { pointer-events: none; }
+.candidate-dialog[open]:not([data-stepped]) .detail-panel, .plot-set-bar[data-selected="true"] { animation: sfl-sheet var(--motion-sheet) var(--motion-ease); }
+.detail-technical-panel:not([hidden]) { animation: sfl-drawer var(--motion-sheet) var(--motion-ease); }
