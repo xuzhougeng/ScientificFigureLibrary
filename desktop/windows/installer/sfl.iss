@@ -176,7 +176,10 @@ var
   F: TFindRec;
 begin
   Result := False;
-  if not FindFirst(AddBackslash(Dir) + '*', F) then exit;
+  if not FindFirst(AddBackslash(Dir) + '*', F) then begin
+    Result := DLLGetLastError = 2; // Empty enumeration, not an access error.
+    exit;
+  end;
   try
     repeat
       if (F.Name <> '.') and (F.Name <> '..') then begin
@@ -191,10 +194,11 @@ begin
   end;
 end;
 
-function DirectoryError(const Dir: String; var Upgrade: Boolean): String;
+function DirectoryError(const InputDir: String; var Upgrade: Boolean): String;
 var
-  Previous: String;
+  Dir, Previous: String;
 begin
+  Dir := RemoveBackslashUnlessRoot(Trim(InputDir));
   Upgrade := False;
   Result := CustomMessage('SafeInstallDir');
   if not SafePath(Dir) then exit;
@@ -247,7 +251,7 @@ function InitializeUninstall: Boolean;
 var
   Dir: String;
 begin
-  Dir := ExpandConstant('{app}');
+  Dir := RemoveBackslashUnlessRoot(Trim(ExpandConstant('{app}')));
   Result := SafePath(Dir);
   if Result then Result := RegisteredUninstaller(Dir);
   if Result then Result := SafeTree(Dir, True);

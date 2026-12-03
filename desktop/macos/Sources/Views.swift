@@ -224,15 +224,17 @@ private func feedbackAnimation(reduceMotion: Bool) -> Animation? {
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background((selected ? libraryGreen.opacity(0.12) : Color(NSColor.controlBackgroundColor))
-                                .animation(feedbackAnimation(reduceMotion: reduceMotion), value: selected))
+                            .background {
+                                (selected ? libraryGreen.opacity(0.12) : Color(NSColor.controlBackgroundColor))
+                                    .animation(feedbackAnimation(reduceMotion: reduceMotion), value: selected)
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(alignment: .topTrailing) {
                                 RoundedRectangle(cornerRadius: 12).stroke(selected ? libraryGreen : Color.clear, lineWidth: 2)
                                     .overlay(alignment: .topTrailing) {
                                         if selected {
                                             Image(systemName: "checkmark.circle.fill")
-                                                .foregroundStyle(.white, libraryGreen).padding(6)
+                                                .foregroundStyle(Color.white, libraryGreen).padding(6)
                                                 .transition(.opacity)
                                         }
                                     }
