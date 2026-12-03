@@ -1,5 +1,6 @@
 import { legacyValidationState, type ValidationStateV1 } from "./validation-state.ts";
 import { canonicalJsonSha256, sha256 as sha256Hex } from "./digests.ts";
+import { createHash, randomBytes } from "node:crypto";
 import { CustomTagStore, customTagKey } from "./local/custom-tags.ts";
 import { FavoriteStore } from "./local/favorites.ts";
 import { createGalleryCache } from "./local/gallery-cache.ts";
@@ -89,7 +90,8 @@ import {
   defineCandidateImages,
   scopedCandidateId,
 } from "./candidate-images.ts";
-import { prepareCandidateImages, prepareCandidatePage } from "./candidate-thumbnails.ts";
+import { prepareCandidateImages, prepareCandidatePage, registerTransport } from "./candidate-thumbnails.ts";
+import { closeTransportImagePool } from "./transport-image-pool.ts";
 import { describeMetadata, candidateMetadata } from "./service/metadata.ts";
 import { defineCatalogListing, facet as facetCounts, type Facet } from "./catalog-listing.ts";
 import { candidateDomains, DOMAIN_IDS, type DomainId } from "./domains.ts";
@@ -101,6 +103,9 @@ const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const RESOURCE_URI = `ui://figure-library/candidates-v${VERSION}.html`;
 const APP_HTML = path.resolve(import.meta.dirname, "mcp-app.html");
 const HASH = /^[a-f0-9]{64}$/u;
+
+type ThumbnailMode = "url" | "lazy";
+const thumbnailDelivery = z.enum(["inline", "url", "lazy"]);
 
 const ExactSelectorSchema = z.record(z.string(), z.unknown());
 const ProviderSelectionInput = z.object({
@@ -396,14 +401,17 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
   const operations = new OperationRegistry();
   const favorites = new FavoriteStore(options.favoritesDirectory);
   const localThumbnails = new LocalThumbnailStore();
-  const index = await CatalogIndex.load();
-  const providerController = options.registry
-    ? undefined
-    : await createRuntimeProviderController({
-        manager: options.providerSourceManager,
-        personalModuleRoot: options.personalModuleRoot,
-        officialOpenFigure: options.officialOpenFigure,
-      });
+  const diagnostics = new DiagnosticsManager();
+  const [index, providerController] = await Promise.all([
+    CatalogIndex.load(),
+    options.registry ? undefined : createRuntimeProviderController({
+      manager: options.providerSourceManager,
+      personalModuleRoot: options.personalModuleRoot,
+      officialOpenFigure: options.officialOpenFigure,
+    }),
+    !options.metadataOnly && loadNetworkAccess(),
+    !options.metadataOnly && diagnostics.start(),
+  ]);
   if (!options.metadataOnly) providerController?.officialOpenFigure?.refreshOnProcessStart();
   const registry = options.registry ?? providerController?.registry ?? createDefaultProviderRegistry();
   const bundledPreferences = providerController?.bundledPreferences ?? (
@@ -412,15 +420,12 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       : undefined
   );
   if (!providerController) await bundledPreferences?.load();
-  if (!options.metadataOnly) await loadNetworkAccess();
   const providerSourceManager =
     options.providerSourceManager ?? providerController?.manager ?? new ProviderSourceManager();
   const liveModuleCatalogs = () => providerController?.getModuleCatalogs();
   const runtime = new LibraryRuntime();
   const workspaceRuntime = new WorkspaceRuntime();
   const previewConfirmations = new PreviewConfirmationStore<SearchSessionState>();
-  const diagnostics = new DiagnosticsManager();
-  if (!options.metadataOnly) await diagnostics.start();
   const contexts = new Map<string, CurrentLibraryContext>();
   const currentLibraries = async () => {
     const snapshot = await runtime.current();
@@ -444,7 +449,6 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       ...(sourcePackDir ? { sourcePackDir } : {}),
       ...(moduleSourcePackDir ? { moduleSourcePackDir } : {}),
     });
-
   const currentProviderContext = async (sourcePackDir?: string, moduleSourcePackDir?: string) =>
     providerContextFor(await currentLibraries(), sourcePackDir, moduleSourcePackDir);
 
@@ -453,16 +457,26 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     statuses: Awaited<ReturnType<ProviderRegistry["status"]>>;
     cachedAt: number;
   } | undefined;
+  const pendingProviderStatuses = new Map<string, ReturnType<ProviderRegistry["status"]>>();
+  const invalidateProviderStatuses = () => { providerStatusCache = undefined; pendingProviderStatuses.clear(); };
   const currentProviderStatuses = async (options: { sourcePackDir?: string; moduleSourcePackDir?: string } = {}) => {
     const context = await currentProviderContext(options.sourcePackDir, options.moduleSourcePackDir);
-    const contextKey = `${context.library.snapshot.contextKey}:${context.sourcePackDir ?? ""}:${context.moduleSourcePackDir ?? ""}`;
+    const contextKey = JSON.stringify([context.library.snapshot.contextKey, context.sourcePackDir, context.moduleSourcePackDir]);
     const cached = providerStatusCache;
     if (cached && cached.contextKey === contextKey && Date.now() - cached.cachedAt < 5_000) {
       return cached.statuses;
     }
-    const statuses = await registry.status(context);
-    providerStatusCache = { contextKey, statuses, cachedAt: Date.now() };
-    return statuses;
+    const pending = pendingProviderStatuses.get(contextKey);
+    if (pending) return pending;
+    const request = registry.status(context);
+    pendingProviderStatuses.set(contextKey, request);
+    try {
+      const statuses = await request;
+      if (pendingProviderStatuses.get(contextKey) === request) providerStatusCache = { contextKey, statuses, cachedAt: Date.now() };
+      return statuses;
+    } finally {
+      if (pendingProviderStatuses.get(contextKey) === request) pendingProviderStatuses.delete(contextKey);
+    }
   };
 
   const hostIntegrationCapabilities = {
@@ -532,8 +546,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const state = previewConfirmations.sessionForResultSet(resultSetId);
     if (!state) throw new PreviewProtocolError("search_results_stale", "This search result set is unavailable in this session; run a fresh search.");
     const context = await currentLibraries();
-    const catalogRevision = await registry.catalogRevision(state.input.providerIds,
-      createProviderContext(context, index, { ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}) }));
+    const catalogRevision = await registry.catalogRevision(state.input.providerIds, providerContextFor(context));
     previewConfirmations.requireResultSet({ resultSetId, queryDigest: state.queryDigest, catalogRevision, libraryBindingDigest: libraryBindingDigest(context) });
     return { state, context };
   };
@@ -544,6 +557,25 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       return candidate;
     });
   }
+  // Session-local keyed tokens never disclose the candidate and cannot be reused in another service.
+  const thumbnailSalt = randomBytes(32);
+  const lazyThumbnail = (resultSetId: string, candidateId: string) => {
+    const token = createHash("sha256").update(thumbnailSalt).update(resultSetId).update("\0").update(candidateId).digest("hex");
+    // Capture only the two short IDs: evicting a session must release its catalog-sized result array.
+    return localThumbnails.registerLazy(token, async () => {
+      try {
+        const { state, context } = await requireSearchState(resultSetId);
+        const candidate = state.candidatesById.get(candidateId);
+        if (!candidate || !(candidate.searchPreviewAvailable ?? candidate.previewAvailable)) return;
+        const preview = await searchThumbnailSource(context).load(candidate);
+        const transport = await prepareThumbnailImage({ sourceBytes: preview.bytes, sourceSha256: preview.sha256, libraryRoot: context.snapshot.root });
+        if (!transport.ok) return;
+        await requireSearchState(resultSetId);
+        await registerTransport(localThumbnails, transport, context.snapshot.root);
+        return { bytes: transport.transportBytes, mimeType: transport.transportMime };
+      } catch { return undefined; } // No successful or cacheable image for a stale/invalid selection.
+    });
+  };
   const referenceCache = createReferenceCache({
     registry, context: currentProviderContext,
     candidates: async (resultSetId, candidateIds) => {
@@ -556,7 +588,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     return {
       libraryRoot: context.snapshot.root,
       load: (candidate: TemplateCandidate) => loadProviderPreview({
-        context, index, registry, moduleCatalogs, purpose: "search",
+        context, index, registry, moduleCatalogs, officialOpenFigure: providerController?.officialOpenFigure, purpose: "search",
         providerId: candidate.providerId, exactSelector: candidate.exactSelector,
       }),
     };
@@ -639,16 +671,14 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     invocationSource: "agent" | "app" | "server";
     toolName: "figure_library_search" | "figure_library_search_page";
     operationStartedAt: number;
-    thumbnails?: LocalThumbnailStore;
+    thumbnailMode?: ThumbnailMode;
     /** Local clients only: include group/domain facets and the active filters. */
     facets?: boolean;
   }): Promise<CallToolResult> => {
     const context = await currentLibraries();
     const currentCatalogRevision = await registry.catalogRevision(
       options.state.input.providerIds,
-      createProviderContext(context, index, {
-        ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
-      }),
+      providerContextFor(context),
     );
     const currentBindingDigest = libraryBindingDigest(context);
     previewConfirmations.requireResultSet({
@@ -662,7 +692,9 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       options.offset + options.limit,
     );
     const { visibleCandidates, candidatePreviews } = await prepareCandidatePage(
-      options.resultSetId, rawPage, searchThumbnailSource(context), options.thumbnails,
+      options.resultSetId, rawPage, searchThumbnailSource(context),
+      options.thumbnailMode === "url" ? localThumbnails : undefined,
+      options.thumbnailMode === "lazy" ? lazyThumbnail : undefined,
     );
     const hasMore = options.offset + visibleCandidates.length < options.state.candidates.length;
     const nextCursor = hasMore
@@ -690,7 +722,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       query: options.state.input.query,
       libraryVersion: VERSION,
       materializationProtocolVersion: MATERIALIZATION_PROTOCOL_VERSION,
-      intentFamilies: buildSearchIntent(options.state.request).families,
+      intentFamilies: options.state.request.browse ? [] : buildSearchIntent(options.state.request).families,
       reviewRequired: true,
       resultSetId: options.resultSetId,
       correlationId: options.correlationId,
@@ -730,7 +762,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const result = terminal(
       responseEnvelope,
       structuredContent,
-      [`RESULT_SET_ID: ${options.resultSetId}`, `PAGINATION: ${JSON.stringify(structuredContent.pagination)}`, candidateText(visibleCandidates)],
+      options.thumbnailMode ? [] : [`RESULT_SET_ID: ${options.resultSetId}`, `PAGINATION: ${JSON.stringify(structuredContent.pagination)}`, candidateText(visibleCandidates)],
       {
         candidatePreviews,
         diagnostics: {
@@ -745,7 +777,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       (sum, candidate) => sum + (candidate.previewByteLength ?? 0),
       0,
     );
-    const payloadBytes = Buffer.byteLength(JSON.stringify(result));
+    const payloadBytes = options.thumbnailMode ? undefined : Buffer.byteLength(JSON.stringify(result));
     await diagnostics.record({
       event: "search.page_built",
       correlationId: options.correlationId,
@@ -779,7 +811,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     correlationId: string;
     invocationSource: "app" | "server";
     operationStartedAt: number;
-    thumbnails?: LocalThumbnailStore;
+    thumbnailMode?: ThumbnailMode;
     facets?: boolean;
   }) {
     const state = previewConfirmations.sessionForResultSet(options.resultSetId);
@@ -805,7 +837,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       invocationSource: options.invocationSource,
       toolName: "figure_library_search_page",
       operationStartedAt: options.operationStartedAt,
-      thumbnails: options.thumbnails,
+      thumbnailMode: options.thumbnailMode,
       facets: options.facets,
     });
   }
@@ -820,14 +852,14 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     resultSetId?: string;
     customTag?: string;
     favoriteSelector?: ExactTemplateSelector;
-    thumbnails?: LocalThumbnailStore;
+    thumbnailMode?: ThumbnailMode;
     facets?: boolean;
   }) {
     const { parsedInput, explicitlySelected, correlationId, invocationSource, toolName, operationStartedAt } = options;
     if (options.resultSetId) {
       const state = previewConfirmations.sessionForResultSet(options.resultSetId);
       if (!state || state.queryDigest !== searchQueryDigest(parsedInput)) throw new Error("The cached publication search is missing or its query/filters changed; create a new Plan.");
-      return await buildSearchPage({ resultSetId: options.resultSetId, state, offset: 0, limit: parsedInput.limit, correlationId, invocationSource, toolName, operationStartedAt, thumbnails: options.thumbnails, facets: options.facets });
+      return await buildSearchPage({ resultSetId: options.resultSetId, state, offset: 0, limit: parsedInput.limit, correlationId, invocationSource, toolName, operationStartedAt, thumbnailMode: options.thumbnailMode, facets: options.facets });
     }
     const { resultSetId, state } = await createSearchResultSet(options);
     return await buildSearchPage({
@@ -839,7 +871,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       invocationSource,
       toolName,
       operationStartedAt,
-      thumbnails: options.thumbnails,
+      thumbnailMode: options.thumbnailMode,
       facets: options.facets,
     });
   }
@@ -850,6 +882,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     customTag?: string;
     favoriteSelector?: ExactTemplateSelector;
     catalogListing?: boolean;
+    thumbnailMode?: ThumbnailMode;
   };
   type SearchTrace = { correlationId: string; invocationSource: "agent" | "app"; toolName: "figure_library_search" | "figure_library_search_page" | "figure_library_list_catalog" };
   async function collectSearch(options: SearchOptions, providerContext: Awaited<ReturnType<typeof currentProviderContext>>, metadataOnly = false) {
@@ -867,6 +900,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       reviewStatus: parsedInput.reviewStatus,
       codeStatus: parsedInput.codeStatus,
       ...(parsedInput.browse ? { browse: true } : {}),
+      ...(options.thumbnailMode === "lazy" ? { deferPreviewValidation: true } : {}),
     };
     const searched: Array<{ providerId: string; candidates: TemplateCandidate[] }> = [];
     const providerFailures: SearchSessionState["providerFailures"] = {};
@@ -923,8 +957,9 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     const providerMatches = Object.fromEntries(
       searched.map(({ providerId, candidates }) => [providerId, candidates.length]),
     );
+    const favoriteDigest = options.favoriteSelector && exactSelectorDigest(options.favoriteSelector);
     const matched = searched.flatMap(({ candidates }) => candidates).filter(candidate =>
-      !options.favoriteSelector || exactSelectorDigest(candidate.exactSelector) === exactSelectorDigest(options.favoriteSelector));
+      !favoriteDigest || exactSelectorDigest(candidate.exactSelector) === favoriteDigest);
     if (options.favoriteSelector && !matched.length) {
       throw new Error("收藏的精确版本暂不可用，来源可能已更新或停用。收藏记录已保留；可在图库中查找并收藏新版本。");
     }
@@ -1312,6 +1347,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     providerId: string;
     exactSelector: ExactTemplateSelector;
     invocationSource: "app" | "headless" | "local";
+    delivery?: "inline" | "url";
     toolName: "figure_library_preview_exact" | "figure_library_preview_exact_headless" | "local_preview_exact";
   }): Promise<CallToolResult> => {
     const operationStartedAt = performance.now();
@@ -1329,9 +1365,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       const resultSet = previewConfirmations.getResultSet(options.resultSetId);
       const catalogRevision = await registry.catalogRevision(
         resultSet.providerIds,
-        createProviderContext(context, index, {
-          ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
-        }),
+        providerContextFor(context),
       );
       const bindingDigest = libraryBindingDigest(context);
       previewConfirmations.requireResultSet({
@@ -1346,6 +1380,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         exactSelector: options.exactSelector,
         registry,
         moduleCatalogs: liveModuleCatalogs(),
+        officialOpenFigure: providerController?.officialOpenFigure,
       });
       const transport = await prepareTransportImage({
         sourceBytes: preview.bytes,
@@ -1358,6 +1393,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       if (!transport.ok) {
         throw new Error(`preview_unavailable: transport adaptation failed (${transport.reason})`);
       }
+      const previewUrl = options.invocationSource === "local" && options.delivery === "url"
+        ? await registerTransport(localThumbnails, transport, context.snapshot.root) : undefined;
       const previewChallenge = previewConfirmations.issueChallenge({
         resultSetId: options.resultSetId,
         providerId: options.providerId,
@@ -1403,8 +1440,9 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         previewSha256: preview.sha256,
         ...(options.invocationSource !== "app" ? { previewChallenge } : {}),
         ...(options.invocationSource === "local" ? { transportSha256: transport.transportSha256 } : {}),
+        ...(previewUrl ? { previewUrl, transportMime: transport.transportMime } : {}),
       };
-      const result: CallToolResult =
+      const result: CallToolResult = previewUrl ? { content: [text], structuredContent } :
         options.invocationSource === "app"
           ? {
               content: [text],
@@ -1461,7 +1499,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
 
   const localOperations: LocalOperations = {
     preview: async (raw) => {
-      const input = ExactPreviewInput.parse(raw);
+      const input = ExactPreviewInput.extend({ delivery: z.enum(["inline", "url"]).optional() }).parse(raw);
       return exactPreviewForConfirmation({
         ...input, exactSelector: input.exactSelector as unknown as ExactTemplateSelector,
         invocationSource: "local", toolName: "local_preview_exact",
@@ -1507,7 +1545,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         familyGroup: z.enum(PLOT_FAMILY_GROUP_IDS).optional(),
         domain: z.enum(DOMAIN_IDS).optional(),
         /** "url": the local web client loads cached card thumbnails from /api/thumb instead of inline data URLs. */
-        thumbnailDelivery: z.enum(["inline", "url"]).optional(),
+        thumbnailDelivery: thumbnailDelivery.optional(),
       }).strict().parse(raw ?? {});
       const operationStartedAt = performance.now();
       const correlationId = diagnostics.createCorrelationId("gallery");
@@ -1529,18 +1567,18 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           invocationSource: "app",
           toolName: "figure_library_search",
           operationStartedAt,
-          ...(input.thumbnailDelivery === "url" ? { thumbnails: localThumbnails } : {}),
+          thumbnailMode: input.thumbnailDelivery === "inline" ? undefined : input.thumbnailDelivery,
         });
       } catch (error) {
         return previewFailure("Gallery listing failed", error);
       }
     },
     galleryPage: async (raw) => {
-      const input = SearchPageInput.strict().parse(raw);
+      const input = SearchPageInput.extend({ thumbnailDelivery: thumbnailDelivery.optional() }).strict().parse(raw);
       try {
         return await searchPageFromCursor({
           ...input, correlationId: diagnostics.createCorrelationId("gallery-page"),
-          invocationSource: "app", operationStartedAt: performance.now(), thumbnails: localThumbnails, facets: true,
+          invocationSource: "app", operationStartedAt: performance.now(), thumbnailMode: input.thumbnailDelivery === "inline" ? undefined : input.thumbnailDelivery ?? "url", facets: true,
         });
       } catch (error) {
         return previewFailure("Gallery pagination failed", error);
@@ -1638,9 +1676,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         const context = await currentLibraries();
         const currentCatalogRevision = await registry.catalogRevision(
           state.input.providerIds,
-          createProviderContext(context, index, {
-            ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
-          }),
+          providerContextFor(context),
         );
         previewConfirmations.requireResultSet({
           resultSetId,
@@ -2221,9 +2257,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         language: request.language,
       };
       const context = await currentLibraries();
-      const providerContext = createProviderContext(context, index, {
-        ...(liveModuleCatalogs() ? { moduleCatalogs: liveModuleCatalogs() } : {}),
-      });
+      const providerContext = providerContextFor(context);
       const searched: TemplateCandidate[] = [];
       for (const providerId of parsedInput.providerIds) {
         searched.push(...await registry.get(providerId).search(providerContext, searchRequest));
@@ -2313,8 +2347,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     },
     onApplied: providerController
       ? async () => {
-          providerStatusCache = undefined;
-          await providerController.refreshPersonalProviders?.();
+          try { await providerController.refreshPersonalProviders?.(); }
+          finally { invalidateProviderStatuses(); }
         }
       : undefined,
   });
@@ -2346,6 +2380,13 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       }),
     },
     local: {
+      bootstrap: () => operations.run(async () => {
+        const [status, sources, tags, items] = await Promise.all([
+          operations.execute("figure_library_source_status"), operations.execute("figure_library_list_provider_sources"),
+          customTags.list(), favorites.list(),
+        ]);
+        return { status, sources, customTags: tags, favorites: { items } };
+      }),
       customTags: () => operations.run(() => customTags.list()),
       setCustomTags: (raw: unknown) => operations.run(async () => {
         const input = z.object({
@@ -2359,8 +2400,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         let identity: { providerId: string; templateId: string };
         if ("resultSetId" in input.target) {
           const { state } = await requireSearchState(input.target.resultSetId);
-          const { candidateId, resultSetId } = input.target;
-          const candidate = state.candidates.find(item => scopedCandidateId(resultSetId, item) === candidateId);
+          const candidate = state.candidatesById.get(input.target.candidateId);
           if (!candidate) throw new Error("图片不属于当前结果集，请重新搜索。");
           identity = { providerId: candidate.providerId, templateId: candidate.templateId };
         } else {
@@ -2376,7 +2416,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         const input = z.discriminatedUnion("action", [
           z.object({ action: z.literal("add"), resultSetId: z.string().min(1), candidateId: z.string().min(1) }).strict(),
           z.object({ action: z.literal("remove"), id: z.string().regex(HASH) }).strict(),
-          z.object({ action: z.literal("open"), id: z.string().regex(HASH), thumbnailDelivery: z.enum(["inline", "url"]).optional() }).strict(),
+          z.object({ action: z.literal("open"), id: z.string().regex(HASH), thumbnailDelivery: thumbnailDelivery.optional() }).strict(),
         ]).parse(raw);
         if (input.action === "remove") await favorites.remove(input.id);
         else if (input.action === "add") {
@@ -2385,7 +2425,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           if (!state || state.libraryBindingDigest !== libraryBindingDigest(await currentLibraries())) {
             throw new Error("图库已切换，请刷新候选后再收藏。");
           }
-          const candidate = state.candidates.find(item => scopedCandidateId(input.resultSetId, item) === input.candidateId);
+          const candidate = state.candidatesById.get(input.candidateId);
           if (!candidate) throw new Error("候选已失效，请重新打开图库后收藏。");
           await favorites.add(candidate);
         } else {
@@ -2397,7 +2437,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           return executeUnifiedSearch({
             parsedInput: { query: "", browse: true, providerIds: [favorite.providerId], limit: 1 },
             favoriteSelector: favorite.exactSelector, explicitlySelected: true,
-            ...(input.thumbnailDelivery === "url" ? { thumbnails: localThumbnails } : {}),
+            thumbnailMode: input.thumbnailDelivery === "inline" ? undefined : input.thumbnailDelivery,
             correlationId: diagnostics.createCorrelationId("favorite"), invocationSource: "app",
             toolName: "figure_library_search", operationStartedAt: performance.now(),
           });
@@ -2419,7 +2459,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       previewCache: () => operations.run(() => inspectPreviewCache({ galleries: downloadableGalleries() })),
       gallery: (input: unknown) => operations.run(() => localOperations.gallery(input)),
       galleryPage: (input: unknown) => operations.run(() => localOperations.galleryPage(input)),
-      thumbnail: (sha256: string) => localThumbnails.get(sha256),
+      thumbnail: (sha256: string) => operations.run(() => localThumbnails.resolve(sha256)),
+      lazyThumbnail: (token: string) => operations.run(async () => localThumbnails.resolveLazy(token)),
       libraryThumbnail: (raw: unknown) => operations.run(async () => {
         const input = z.object({ templateId: z.string().min(1).max(500), revisionId: z.string().min(1).max(200),
           contentDigest: z.string().regex(HASH) }).strict().parse(raw);
@@ -2439,7 +2480,13 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     },
     execute: (name: string, input: unknown = {}) => operations.execute(name, input),
     readResource: (uri: string) => operations.readResource(uri),
-    close: () => operations.close(),
+    close: async () => {
+      try { await operations.close(); }
+      finally {
+        providerController?.officialOpenFigure?.dispose();
+        await closeTransportImagePool();
+      }
+    },
   };
 }
 

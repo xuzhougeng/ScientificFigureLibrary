@@ -5,7 +5,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
 import { PNG } from "pngjs";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
+import {
+  buildSearchIntent,
+  compareSearchHits,
+  keepSearchHit,
+  normalizeSearchText,
+  compileSearchDocument,
+  type SearchDocument,
+  scoreSearchDocument,
+  browseEvidence,
+  inferSearchFamilies,
+} from "./search-ranking.ts";
 import {
   canonicalJson,
   compareCanonicalStrings,
@@ -2023,6 +2033,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
   readonly descriptor: ProviderDescriptor;
   readonly snapshot: PublicCatalogSnapshot;
   readonly #archiveFetcher: PublicArchiveFetcher;
+  private readonly documents = new Map<PublicTemplateEntryV1, SearchDocument>();
   readonly #entries: Map<string, PublicTemplateEntryV1>;
 
   constructor(options: {
@@ -2076,8 +2087,27 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
     };
   }
 
+  private searchDocument(entry: PublicTemplateEntryV1) {
+    const existing = this.documents.get(entry);
+    if (existing) return existing;
+    const document = compileSearchDocument({
+      templateId: entry.templateId,
+      title: entry.title,
+      description: entry.description,
+      application: entry.search.application,
+      dataProfile: entry.search.dataProfile,
+      inputFiles: entry.search.inputFiles,
+      codeFiles: entry.search.codeFiles,
+      packages: entry.search.packages,
+      tags: entry.search.tags,
+    });
+    this.documents.set(entry, document);
+    return document;
+  }
+
   async search(_context: ProviderContext, request: SearchRequest) {
-    const intent = buildSearchIntent(request);
+    const intent = request.browse ? undefined : buildSearchIntent(request);
+    const desired = request.plotFamily ? inferSearchFamilies(request.plotFamily) : [];
     const scored = this.snapshot.catalog.entries
       .filter((entry) => {
         if (request.assetKind && request.assetKind !== "plot_template") return false;
@@ -2088,8 +2118,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
           normalizeSearchText(request.language) !== normalizeSearchText(entry.search.language)
         ) return false;
         if (request.plotFamily) {
-          const desired = buildSearchIntent({ query: request.plotFamily }).families;
-          const actual = buildSearchIntent({ query: entry.search.plotFamily }).families;
+          const actual = inferSearchFamilies(entry.search.plotFamily);
           if (
             desired.length
               ? !desired.some((family) => actual.includes(family))
@@ -2102,20 +2131,7 @@ export class PublicCatalogProviderAdapter implements ProviderAdapter {
       })
       .map((entry) => ({
         entry,
-        evidence: scoreSearchableTemplate(
-          {
-            templateId: entry.templateId,
-            title: entry.title,
-            description: entry.description,
-            application: entry.search.application,
-            dataProfile: entry.search.dataProfile,
-            inputFiles: entry.search.inputFiles,
-            codeFiles: entry.search.codeFiles,
-            packages: entry.search.packages,
-            tags: entry.search.tags,
-          },
-          intent,
-        ),
+        evidence: intent ? scoreSearchDocument(this.searchDocument(entry), intent) : browseEvidence,
       }))
       .filter(({ evidence }) => keepSearchHit(evidence.score, request))
       .sort(

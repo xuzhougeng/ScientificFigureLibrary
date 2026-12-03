@@ -7,6 +7,7 @@ import type { ProviderContext, ProviderRegistry } from "../provider-registry.ts"
 import type { FigureYaModule, TemplateCandidate } from "../types.ts";
 import {
   assertLocalPublishedExactSelector,
+  figureYaPreviewIdentity,
   FIGUREYA_PROVIDER_ID,
   PERSONAL_MODULE_PROVIDER_ID,
   LOCAL_LIBRARY_PROVIDER_ID,
@@ -106,6 +107,8 @@ function toPack(candidate: TemplateCandidate, target: string, files: string[]): 
 
 async function readCacheJson(file: string) {
   try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) throw new Error("Invalid reference cache marker");
     return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -124,12 +127,13 @@ function templateCacheMatches(
   return true;
 }
 
-async function readTemplatePack(
+async function readTemplatePack<Summary extends boolean = false>(
   libraryRoot: string,
   cacheRoot: string,
   candidate: TemplateCandidate,
   expected: { schema: string; moduleId: string; sourceCommit: string; archiveCommit: string; archiveSha256?: string },
-) {
+  summary?: Summary,
+): Promise<(Summary extends true ? true : ReferencePackFiles) | undefined> {
   await regularPath(libraryRoot, cacheRoot);
   let stat;
   try {
@@ -141,7 +145,8 @@ async function readTemplatePack(
   if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
   const metadata = await readCacheJson(path.join(cacheRoot, CACHE_JSON));
   if (!templateCacheMatches(metadata, expected)) return undefined;
-  return toPack(candidate, cacheRoot, await listRegularFiles(cacheRoot));
+  // Badges use only a matching marker. Never turn its contents into a copy prompt.
+  return (summary ? true : toPack(candidate, cacheRoot, await listRegularFiles(cacheRoot))) as Summary extends true ? true : ReferencePackFiles;
 }
 
 export function createReferenceCache(options: {
@@ -151,12 +156,12 @@ export function createReferenceCache(options: {
   candidates(resultSetId: string, candidateIds: readonly string[]): Promise<TemplateCandidate[]>;
 }) {
   const figureYaModule = (context: ProviderContext, candidate: TemplateCandidate) =>
-    context.catalog.catalog.modules.find((item) => item.moduleId === candidate.templateId);
+    context.catalog.get(candidate.templateId);
 
   const openModule = (context: ProviderContext, candidate: TemplateCandidate) =>
     context.moduleCatalogs?.get(PERSONAL_MODULE_PROVIDER_ID)?.get(candidate.templateId);
 
-  async function localPublishedPack(context: ProviderContext, candidate: TemplateCandidate) {
+  async function localPublishedPack<Summary extends boolean = false>(context: ProviderContext, candidate: TemplateCandidate, summary?: Summary): Promise<Summary extends true ? true : ReferencePackFiles> {
     assertLocalPublishedExactSelector(candidate.exactSelector);
     const identity = candidate.exactSelector.identity;
     const content = await context.library.versionedLibrary.getContent(
@@ -172,14 +177,15 @@ export function createReferenceCache(options: {
       identity.revisionId,
     );
     await regularPath(context.library.snapshot.root, target);
-    return toPack(candidate, target, content.assets.map((asset) => asset.file));
+    return (summary ? true : toPack(candidate, target, content.assets.map((asset) => asset.file))) as Summary extends true ? true : ReferencePackFiles;
   }
 
-  async function figureYaPack(
+  async function figureYaPack<Summary extends boolean = false>(
     context: ProviderContext,
     candidate: TemplateCandidate,
     module: FigureYaModule,
     sourcePackDir: string,
+    summary?: Summary,
   ) {
     return readTemplatePack(context.library.snapshot.root, path.join(sourcePackDir, "templates", module.moduleId), candidate, {
       schema: "figure-library.figureya-cache.v1",
@@ -187,10 +193,10 @@ export function createReferenceCache(options: {
       sourceCommit: context.catalog.catalog.figureya.commit,
       archiveCommit: context.catalog.catalog.compressed.commit,
       ...(module.archiveSha256 ? { archiveSha256: module.archiveSha256 } : {}),
-    });
+    }, summary);
   }
 
-  async function openModulesPack(context: ProviderContext, candidate: TemplateCandidate, sourcePackDir: string) {
+  async function openModulesPack<Summary extends boolean = false>(context: ProviderContext, candidate: TemplateCandidate, sourcePackDir: string, summary?: Summary) {
     const module = openModule(context, candidate);
     if (!module) return undefined;
     return readTemplatePack(context.library.snapshot.root, path.join(sourcePackDir, "templates", module.moduleId), candidate, {
@@ -199,7 +205,7 @@ export function createReferenceCache(options: {
       sourceCommit: module.source.commit,
       archiveCommit: module.archive.commit,
       archiveSha256: module.archive.sha256,
-    });
+    }, summary);
   }
 
   async function sourcePackIds(context: ProviderContext, providerId: string, directory: string) {
@@ -218,11 +224,44 @@ export function createReferenceCache(options: {
     return new Set<string>();
   }
 
-  async function cachedImage(context: ProviderContext, candidate: TemplateCandidate): Promise<ReferenceCacheStatus["image"]> {
+  // A badge reports presence at a pinned path/size, not byte integrity. All
+  // display, confirmation and copy paths continue through the provider verifier.
+  async function presentFile(root: string, file: string, bytes: number) {
+    await regularPath(root, file);
+    const stat = await fs.lstat(file);
+    return stat.isFile() && !stat.isSymbolicLink() && stat.size === bytes;
+  }
+  async function cachedImage(context: ProviderContext, candidate: TemplateCandidate, summary = false): Promise<ReferenceCacheStatus["image"]> {
     const adapter = options.registry.get(candidate.providerId);
     try {
       const offline = { ...context, allowPreviewDownload: false };
       const resolved = await adapter.resolve(offline, candidate.exactSelector, "preview");
+      if (summary) {
+        const value = resolved.value;
+        if (value.kind === "figureya") {
+          const relative = value.module.primaryPreview ?? value.module.thumbnail;
+          const identity = figureYaPreviewIdentity(value.module);
+          if (!identity || !relative) return "missing";
+          const present = context.catalog.previewDownloads
+            ? await context.catalog.previewDownloads.present(relative)
+            : await presentFile(context.catalog.assetsDir, path.resolve(context.catalog.assetsDir, relative), identity.bytes);
+          return present ? "cached" : "missing";
+        }
+        if (value.kind === "module-catalog") {
+          const identity = value.module.preview;
+          const root = value.catalog.assetsDir;
+          try { return await presentFile(root, path.resolve(root, identity.path), identity.bytes) ? "cached" : "missing"; }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+          return await value.catalog.previewDownloads?.present(identity.path) ? "cached" : "missing";
+        }
+        if (value.kind === "local-published") {
+          const content = value.content;
+          const asset = content.assets.find(item => item.logicalPath === content.primaryPreview && item.role === "visual");
+          if (!asset) return "missing";
+          const file = path.join(context.library.versionedLibrary.templatesDirectory, content.templateId, "revisions", content.revisionId, asset.file);
+          return await presentFile(context.library.snapshot.root, file, asset.bytes) ? "cached" : "missing";
+        }
+      }
       await adapter.loadPreview(offline, resolved);
       return "cached";
     } catch {
@@ -234,10 +273,12 @@ export function createReferenceCache(options: {
     context: ProviderContext,
     candidate: TemplateCandidate,
     packIds: (providerId: string, directory: string) => Promise<Set<string>>,
+    summary = false,
   ): Promise<Pick<ReferenceCacheStatus, "archive" | "pack">> {
     if (candidate.providerId === LOCAL_LIBRARY_PROVIDER_ID) {
       try {
-        return { archive: "cached", pack: await localPublishedPack(context, candidate) };
+        const pack = await localPublishedPack(context, candidate, summary);
+        return pack === true ? { archive: "cached" } : { archive: "cached", pack };
       } catch {
         return { archive: "missing" };
       }
@@ -247,16 +288,16 @@ export function createReferenceCache(options: {
     }
     if (!candidate.materializable) return { archive: "not_applicable" };
     const directory = galleryCodeDirectory(context.library.snapshot.root, candidate.providerId);
-    const ids = await packIds(candidate.providerId, directory);
-    const zipCached = ids.has(candidate.templateId);
+    await regularPath(context.library.snapshot.root, directory);
     const pack =
       candidate.providerId === FIGUREYA_PROVIDER_ID
         ? await (async () => {
             const module = figureYaModule(context, candidate);
-            return module ? figureYaPack(context, candidate, module, directory) : undefined;
+            return module ? figureYaPack(context, candidate, module, directory, summary) : undefined;
           })()
-        : await openModulesPack(context, candidate, directory);
-    return { archive: zipCached || pack ? "cached" : "missing", ...(pack ? { pack } : {}) };
+        : await openModulesPack(context, candidate, directory, summary);
+    if (pack) return { archive: "cached", ...(pack === true ? {} : { pack }) };
+    return { archive: (await packIds(candidate.providerId, directory)).has(candidate.templateId) ? "cached" : "missing" };
   }
 
   async function ensureProviderPack(context: ProviderContext, candidate: TemplateCandidate, allowNetwork: boolean) {
@@ -293,6 +334,7 @@ export function createReferenceCache(options: {
     const sources: Array<{ path: string; text: string }> = [];
     for (const name of names) {
       const absolute = path.join(pack.target, ...name.split("/"));
+      await regularPath(pack.target, absolute);
       const stat = await fs.lstat(absolute);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_COLOR_FILE_BYTES) continue;
       sources.push({ path: name, text: await fs.readFile(absolute, "utf8") });
@@ -309,7 +351,8 @@ export function createReferenceCache(options: {
       const canCache = candidate.materializable && candidate.providerId !== LOCAL_LIBRARY_PROVIDER_ID;
       let pack: ReferencePackFiles | undefined;
       try {
-        pack = (await packStatus(context, candidate, (providerId, directory) => sourcePackIds(context, providerId, directory))).pack;
+        // An unexpanded ZIP has no code files to inspect. Don't scan a gallery-wide inventory.
+        pack = (await packStatus(context, candidate, async () => new Set<string>())).pack;
       } catch {
         /* An unreadable cache is reported as "not cached"; the user can fetch it again. */
       }
@@ -324,7 +367,11 @@ export function createReferenceCache(options: {
       return { source: "unavailable", canCache, files: [], hex: [], named: [], palettes: [] };
     },
     status: async (raw: unknown) => {
-      const input = z.object({ resultSetId: z.string().min(1), candidateIds: z.array(z.string().min(1)).min(1).max(MAX_REFERENCE_BATCH) }).strict().parse(raw);
+      const input = z.object({
+        resultSetId: z.string().min(1),
+        candidateIds: z.array(z.string().min(1)).min(1).max(MAX_REFERENCE_BATCH),
+        summary: z.boolean().optional(),
+      }).strict().parse(raw);
       const candidateIds = [...new Set(input.candidateIds)];
       const candidates = await options.candidates(input.resultSetId, candidateIds);
       const context = await options.context();
@@ -339,9 +386,9 @@ export function createReferenceCache(options: {
       const items = await Promise.all(
         candidates.map(async (candidate, index): Promise<ReferenceCacheStatus> => {
           const candidateId = candidateIds[index]!;
-          const image = await cachedImage(context, candidate);
+          const image = await cachedImage(context, candidate, input.summary);
           try {
-            return { candidateId, image, ...(await packStatus(context, candidate, packIds)) };
+            return { candidateId, image, ...(await packStatus(context, candidate, packIds, input.summary)) };
           } catch (error) {
             return {
               candidateId,

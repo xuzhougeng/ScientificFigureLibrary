@@ -25,6 +25,9 @@ test("a confirmation from a closed detail cannot open the destination over a reo
     showModal(this: HTMLDialogElement) { this.open = true; },
     close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new window.Event("close")); },
   });
+  Object.assign(window, { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} });
+  // jsdom does not decode images; simulate the dimensions present after a real image load.
+  Object.defineProperties(window.HTMLImageElement.prototype, { complete: { get: () => true }, naturalWidth: { get: () => 1 }, naturalHeight: { get: () => 1 } });
   const digest = createHash("sha256").update("x").digest();
   Object.defineProperty(window.crypto, "subtle", { value: { digest: async () => Uint8Array.from(digest).buffer } });
   const candidate = { providerId: "org.scientificfigurelibrary.local", candidateId: "c", templateId: "t", title: "Figure",

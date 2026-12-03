@@ -21,3 +21,13 @@ test("cache state database persists per-gallery identity and timestamps", async 
   assert.equal(second.get("figureya", "source-archive", "catalog-a")?.lastCachedAt, "2026-09-18T00:01:00.000Z");
   second.close();
 });
+
+test("cache status rejects a redirected indexes directory before creating any database", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-cache-link-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const elsewhere = path.join(root, "elsewhere");
+  await fs.mkdir(elsewhere);
+  await fs.symlink(elsewhere, path.join(root, "indexes"), process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(cacheStateDatabase(root), /regular directory/u);
+  assert.deepEqual(await fs.readdir(elsewhere), []);
+});

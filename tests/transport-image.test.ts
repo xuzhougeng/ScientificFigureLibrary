@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { PNG } from "pngjs";
+import { decode as decodeJpeg } from "jpeg-js";
+import { runCodec } from "../src/transport-image-pool.ts";
 import { inspectImageHeader } from "../src/image-validation.ts";
 import {
   ENCODER_POLICY_VERSION,
@@ -279,4 +281,90 @@ test("local thumbnails downscale wide figures to 480 px, cache them and pass sma
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+function noisyTransparentPng() {
+  const png = new PNG({ width: 1100, height: 850 });
+  let state = 12345;
+  for (let i = 0; i < png.data.length; i += 4) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    png.data[i] = state >>> 24;
+    png.data[i + 1] = state >>> 16;
+    png.data[i + 2] = state >>> 8;
+    png.data[i + 3] = (i / 4) % png.width < 200 ? 0 : 255;
+  }
+  return PNG.sync.write(png);
+}
+
+test("only local cards may composite transparency on white; exact remains unflattened PNG", async () => {
+  const sourceBytes = noisyTransparentPng();
+  const input = { sourceBytes, sourceSha256: sha256(sourceBytes), libraryRoot: "unused", cache: false };
+  const local = await prepareThumbnailImage(input);
+  assert.ok(local.ok);
+  assert.equal(local.transportMime, "image/jpeg");
+  assert.ok(local.transportBytes.byteLength <= THUMBNAIL_MAX_BYTES);
+  const jpeg = decodeJpeg(local.transportBytes, { useTArray: true });
+  assert.ok(jpeg.data.subarray(0, 3).every(n => n >= 250));
+  const exact = await prepareTransportImage({ ...input, sourceMime: "image/png", purpose: "ExactPreview", maxDataUrlBytes: singlePreviewBudget() });
+  assert.ok(exact.ok);
+  assert.equal(exact.transportMime, "image/png");
+  assert.equal(PNG.sync.read(Buffer.from(exact.transportBytes)).data[3], 0);
+  assert.notEqual(local.transportSha256, exact.transportSha256);
+  assert.equal(sha256(sourceBytes), input.sourceSha256, "worker never detaches or mutates caller's bytes");
+});
+
+test("coalesces cold requests in one Library but not across Libraries; validates metadata before cache reuse", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-transport-cache-policy-"));
+  try {
+    const sourceBytes = patternedPng(840, 480);
+    const input = { libraryRoot: path.join(root, "a"), sourceBytes, sourceSha256: sha256(sourceBytes) };
+    const [a, b, other] = await Promise.all([prepareThumbnailImage(input), prepareThumbnailImage(input),
+      prepareThumbnailImage({ ...input, libraryRoot: path.join(root, "b") })]);
+    assert.ok(a.ok && b.ok && other.ok && a.cacheFile && other.cacheFile);
+    assert.equal(a, b);
+    assert.notEqual(a.cacheFile, other.cacheFile);
+    assert.equal(a.transportSha256, other.transportSha256);
+    assert.ok(Object.getOwnPropertyDescriptor(a, "dataUrl")?.get);
+    assert.equal(a.inlineBytes, a.dataUrl.length);
+    const hit = await prepareThumbnailImage(input);
+    assert.ok(hit.ok && hit.cacheHit && Object.getOwnPropertyDescriptor(hit, "dataUrl")?.get);
+    const metaPath = a.cacheFile.replace(/\.img$/, ".json");
+    const metadata = JSON.parse(await fs.readFile(metaPath, "utf8"));
+    for (const patch of [{ sourceHash: "wrong" }, { purpose: "ExactPreview" }, { thumbnailPolicy: null },
+      { width: 1 }, { outputMime: "image/webp" }, { rawByteSize: 1 }, { estimatedInlineSize: 1 },
+      { budgetBucket: 0 }, { codecRevision: "stale" }]) {
+      await fs.writeFile(metaPath, JSON.stringify({ ...metadata, ...patch }));
+      const repaired = await prepareThumbnailImage(input);
+      assert.ok(repaired.ok && !repaired.cacheHit);
+      assert.equal(repaired.transportSha256, a.transportSha256);
+    }
+    const forged = await prepareThumbnailImage({ ...input, sourceBytes: patternedPng(810, 510) });
+    assert.ok(!forged.ok && forged.reason === "unreadable");
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("worker deadlines stop work, bounded admission fails closed, and the pool recovers", async () => {
+  const sourceBytes = patternedPng(1200, 900);
+  const job = { sourceBytes, thumbnail: true, purpose: "SearchCard" as const, budgetBytes: THUMBNAIL_MAX_BYTES };
+  const expired = await runCodec(job, 1);
+  assert.ok(!expired.ok && expired.reason === "timeout");
+  // Submit together, before the event loop can deliver a completion: 3 running plus 12 waiting at most.
+  const outstanding = Array.from({ length: 17 }, () => runCodec(job, 15));
+  const refused = await outstanding[16]!;
+  assert.ok(!refused.ok && refused.reason === "timeout");
+  await Promise.all(outstanding);
+  const recovered = await runCodec(job, 8000);
+  assert.ok(recovered.ok);
+});
+
+test("a redirected Library cache directory cannot be used to create or read derivatives", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-transport-redirect-"));
+  try {
+    const libraryRoot = path.join(root, "library"), unrelated = path.join(root, "unrelated");
+    await Promise.all([fs.mkdir(libraryRoot), fs.mkdir(unrelated)]);
+    await fs.symlink(unrelated, path.join(libraryRoot, "indexes"), process.platform === "win32" ? "junction" : "dir");
+    const sourceBytes = patternedPng(560, 300);
+    await assert.rejects(prepareThumbnailImage({ libraryRoot, sourceBytes, sourceSha256: sha256(sourceBytes) }), /unsafe transport cache directory/);
+    assert.deepEqual(await fs.readdir(unrelated), []);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

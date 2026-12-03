@@ -226,10 +226,30 @@ test("ModuleCatalogIndex loads a healthy empty snapshot and rejects preview tamp
     validatePreviews: true,
   });
   assert.equal(loaded.catalog.modules.length, 1);
+  const cold = await ModuleCatalogIndex.load(root, { validatePreviews: false });
+  const reads = t.mock.method(fs, "readFile");
+  const previewReads = () => reads.mock.calls.filter(({ arguments: [file] }) => String(file).endsWith(".png")).length;
+  const [cliMetadata] = await cold.searchAll({ query: module.titleEn, exactQuery: module.titleEn.toLowerCase(), metadataOnly: true, deferPreviewValidation: true });
+  assert.equal(cliMetadata?.previewAvailable, false);
+  assert.equal(cliMetadata?.searchPreviewAvailable, false);
+  assert.deepEqual(cliMetadata?.matchEvidence, { kind: "literal", field: "titleEn", text: module.titleEn });
+  assert.equal(previewReads(), 0, "even a scored CLI exact title lookup reads no image");
+  const [metadata] = await cold.searchAll({ query: "", browse: true, deferPreviewValidation: true });
+  assert.equal(metadata?.previewAvailable, true);
+  assert.equal(metadata?.searchPreviewAvailable, true);
+  assert.equal(previewReads(), 0);
+  await cold.searchAll({ query: "", browse: true });
+  assert.equal(previewReads(), 2, "checked primary and thumbnail once");
+  await cold.searchAll({ query: "personal catalog scatter" });
+  assert.equal(previewReads(), 2, "warm availability reuses validated signatures");
+  await cold.preview(module, "thumbnail");
+  assert.equal(previewReads(), 3, "explicit thumbnail still reads and verifies bytes");
   const searched = (await loaded.searchAll({ query: "personal catalog scatter" }))[0];
   assert.equal(searched?.providerId, PERSONAL_MODULE_PROVIDER_ID);
   assert.equal(searched?.titleEn, module.titleEn);
   await fs.writeFile(path.join(root, ...module.thumbnail.path.split("/")), Buffer.from("tampered"));
+  assert.equal(await cold.thumbnailAvailable(module), false);
+  await assert.rejects(cold.preview(module, "thumbnail"), /pinned identity/u);
   await assert.rejects(
     ModuleCatalogIndex.load(root, { expectedProviderId: PERSONAL_MODULE_PROVIDER_ID, validatePreviews: true }),
     /differs from its pinned identity/u,

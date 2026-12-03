@@ -70,7 +70,11 @@ test("gallery cache status counts preview files per gallery", async t => {
   const figureYa = { catalog: { modules: [{ primaryPreview: "figure.png", previewSha256: figureImage }] } } as unknown as CatalogIndex;
   const modules = { catalog: { modules: [{ preview: { path: "preview.jpg", sha256: moduleImage }, thumbnail: { path: "thumbnail.png", sha256: "c".repeat(64) } }] } } as unknown as ModuleCatalogIndex;
   const cache = createGalleryCache({ figureYa, modules: () => modules, library: async () => ({ root, contextKey: "one", writesEnabled: true }) });
+  // Every provider uses the same snapshot, and a directory shaped like a hashed image is not a file.
+  await fs.mkdir(path.join(imageDirectory, `${"d".repeat(64)}.png`));
+  const listings = t.mock.method(fs, "readdir");
   const status = await cache.status();
+  assert.equal(listings.mock.calls.filter(call => call.arguments[0] === imageDirectory).length, 1);
   assert.equal((status.providers[FIGUREYA_PROVIDER_ID] as { imageFiles: number }).imageFiles, 1);
   assert.equal((status.providers[PERSONAL_MODULE_PROVIDER_ID] as { imageFiles: number }).imageFiles, 1);
   assert.equal(status.imageFiles, 2);
@@ -119,4 +123,19 @@ test("Open Figure caches both preview roles and rejects a changed catalog or una
   Object.assign(index, { catalogSha256: "two" });
   await assert.rejects(cache.apply({ planDigest: stale.plan.planDigest, confirmedBy: "user" }), /变化/u);
   await assert.rejects(cache.plan({ providerId: "untrusted", mode: "code" }));
+});
+
+
+test("rebinding inside a preview read stops the late cache write", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-gallery-rebind-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let contextKey = "one";
+  const figureYa = { catalog: { modules: [{ moduleId: "one", primaryPreview: "one.png" }] }, preview: async () => {
+    contextKey = "two";
+    return { bytes: Buffer.from("fixture"), extension: ".png" };
+  } } as unknown as CatalogIndex;
+  const cache = createGalleryCache({ figureYa, modules: () => undefined, library: async () => ({ root, contextKey, writesEnabled: true }) });
+  const { plan } = await cache.plan({ providerId: FIGUREYA_PROVIDER_ID, mode: "images" });
+  await assert.rejects(cache.apply({ planDigest: plan.planDigest, confirmedBy: "user" }), /变化/u);
+  assert.deepEqual(await fs.readdir(root), []);
 });

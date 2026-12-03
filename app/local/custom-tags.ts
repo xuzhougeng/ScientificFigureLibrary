@@ -8,7 +8,17 @@ export const splitCustomTags = (text: string) => text.split(/[,，\n]/u).map(tag
 export function createCustomTagUI(document: Document, api: <T>(route: string, body?: unknown) => Promise<T>, onSaved: () => Promise<void>) {
   let state: CustomTagSnapshot = { libraryContext: "", entries: [], tags: [] };
   const widgets = new Map<HTMLElement, Identity>();
-  function tagsFor(identity: Identity) { return state.entries.find(entry => entry.providerId === identity.providerId && entry.templateId === identity.templateId)?.tags ?? []; }
+  const key = ({ providerId, templateId }: Identity) => JSON.stringify([providerId, templateId]);
+  let index = new Map<string, string[]>();
+  let generation = 0;
+  function tagsFor(identity: Identity) { return index.get(key(identity)) ?? []; }
+  function apply(snapshot: CustomTagSnapshot) {
+    generation++;
+    state = snapshot;
+    index = new Map(state.entries.map(entry => [key(entry), entry.tags]));
+    render();
+  }
+  function prune() { for (const widget of widgets.keys()) if (!widget.isConnected) widgets.delete(widget); }
   function render() {
     for (const [widget, identity] of widgets) {
       if (!widget.isConnected) { widgets.delete(widget); continue; }
@@ -28,9 +38,12 @@ export function createCustomTagUI(document: Document, api: <T>(route: string, bo
       select.value = selected;
     }
   }
-  async function refresh() { state = await api<CustomTagSnapshot>("custom-tags"); render(); }
+  async function refresh() {
+    const id = ++generation;
+    const snapshot = await api<CustomTagSnapshot>("custom-tags");
+    if (id === generation) apply(snapshot);
+  }
   function widget(identity: Identity, target: Target, title: string) {
-    for (const element of widgets.keys()) if (!element.isConnected) widgets.delete(element);
     const container = document.createElement("div"); container.className = "custom-tags";
     container.addEventListener("click", event => event.stopPropagation());
     const labels = document.createElement("div"); labels.className = "custom-tag-labels"; labels.setAttribute("aria-label", "自定义标签");
@@ -59,11 +72,11 @@ export function createCustomTagUI(document: Document, api: <T>(route: string, bo
     save.onclick = async () => {
       save.disabled = true;
       try {
-        state = await api<CustomTagSnapshot>("custom-tags", { target, tags: splitCustomTags(input.value), expectedTags: original, libraryContext });
-        render(); dialog.close(); await onSaved();
+        apply(await api<CustomTagSnapshot>("custom-tags", { target, tags: splitCustomTags(input.value), expectedTags: original, libraryContext }));
+        dialog.close(); await onSaved();
       } catch (error) { status.textContent = String(error); }
       finally { save.disabled = false; }
     };
   }
-  return { refresh, tagsFor, widget };
+  return { apply, refresh, tagsFor, widget, prune, get generation() { return generation; } };
 }

@@ -184,6 +184,10 @@ export class DiagnosticsManager {
   private readonly events: DiagnosticEvent[] = [];
   private readonly bundles = new Map<string, BundleRecord>();
   private segment = 0;
+  // Remaining directory budget measured by the last prune. Reconcile on
+  // rotation and periodically too: the directory can be shared by sessions.
+  private pruneHeadroom = 0;
+  private lastPrune = 0;
   private writeQueue: Promise<void> = Promise.resolve();
   private lastOperationCorrelationId?: string;
   private uiWindowStartedAt = 0;
@@ -283,12 +287,17 @@ export class DiagnosticsManager {
         await fs.mkdir(this.directory, { recursive: true });
         let file = path.join(this.directory, diagnosticFileName(this.sessionId, this.segment));
         const size = await fs.stat(file).then((value) => value.size).catch(() => 0);
-        if (size > 0 && size + Buffer.byteLength(line) > this.maxFileBytes) {
+        const bytes = Buffer.byteLength(line);
+        const rotating = size > 0 && size + bytes > this.maxFileBytes;
+        if (rotating) {
           this.segment += 1;
           file = path.join(this.directory, diagnosticFileName(this.sessionId, this.segment));
         }
         await fs.appendFile(file, line, { encoding: "utf8", mode: 0o600 });
-        await this.pruneStoredFiles(file);
+        this.pruneHeadroom -= bytes;
+        if (rotating || this.pruneHeadroom <= 0 || Date.now() - this.lastPrune > 30_000) {
+          await this.pruneStoredFiles(file);
+        }
       })
       .catch((error: unknown) => {
         this.degradedReason = safeMessage(error instanceof Error ? error.message : String(error));
@@ -318,9 +327,11 @@ export class DiagnosticsManager {
     for (const item of files) {
       if (total <= this.maxTotalBytes) break;
       if (protectedSet.has(path.resolve(item.file))) continue;
-      await fs.unlink(item.file).catch(() => undefined);
-      total -= item.bytes;
+      try { await fs.unlink(item.file); total -= item.bytes; }
+      catch { /* Still occupies the budget if removal failed. */ }
     }
+    this.pruneHeadroom = this.maxTotalBytes - total;
+    this.lastPrune = Date.now();
   }
 
   async recordUiEvent(input: {

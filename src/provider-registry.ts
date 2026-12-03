@@ -9,7 +9,17 @@ import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { ModuleCatalogIndex } from "./module-catalog.ts";
 import type { OfficialOpenFigureRuntime } from "./open-figure-official-source.ts";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
+import {
+  buildSearchIntent,
+  compareSearchHits,
+  keepSearchHit,
+  normalizeSearchText,
+  compileSearchDocument,
+  type SearchDocument,
+  scoreSearchDocument,
+  browseEvidence,
+  inferSearchFamilies,
+} from "./search-ranking.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { CurrentLibraryContext } from "./library-binding-tools.ts";
 import {
@@ -272,6 +282,7 @@ async function resolveLocalPublished(
 function matchesLocalFilters(
   item: PublishedVersionedTemplateCandidate,
   request: SearchRequest,
+  desired: string[],
 ) {
   if (request.assetKind && item.assetKind !== request.assetKind) return false;
   if (request.reviewStatus && request.reviewStatus !== "approved") return false;
@@ -283,8 +294,7 @@ function matchesLocalFilters(
     return false;
   }
   if (request.plotFamily) {
-    const desired = buildSearchIntent({ query: request.plotFamily }).families;
-    const actual = buildSearchIntent({ query: item.plotFamily }).families;
+    const actual = inferSearchFamilies(item.plotFamily);
     if (
       desired.length
         ? !desired.some((value) => actual.includes(value))
@@ -297,6 +307,7 @@ function matchesLocalFilters(
 }
 
 export class LocalPublishedProviderAdapter implements ProviderAdapter {
+  private readonly documents = new Map<string, SearchDocument>();
   readonly descriptor: ProviderDescriptor = {
     providerId: LOCAL_LIBRARY_PROVIDER_ID,
     sourceLabel: "Local Published",
@@ -313,43 +324,50 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
   }
 
   async revision(context: ProviderContext) {
-    return (await context.library.versionedLibrary.listPublishedCandidates())
-      .map((item) => ({
-        templateId: item.templateId,
-        revisionId: item.revisionId,
-        contentDigest: item.contentDigest,
-        releaseId: item.releaseId,
-      }))
+    // Changes to a release advance its Published Head. Read the cross-process authority, not cached candidates.
+    return (await context.library.versionedLibrary.listSeries())
+      .flatMap(({ templateId, publishedHead: head }) => head ? [{
+        templateId, revisionId: head.revisionId, contentDigest: head.contentDigest, releaseId: head.releaseId,
+      }] : [])
       .sort((left, right) => left.templateId.localeCompare(right.templateId));
   }
 
+  private searchDocument(item: PublishedVersionedTemplateCandidate) {
+    const key = `${item.templateId}:${item.contentDigest}`;
+    const existing = this.documents.get(key);
+    if (existing) return existing;
+    const document = compileSearchDocument({
+      templateId: item.templateId,
+      title: item.title,
+      titleEn: item.titleEn,
+      opaqueTemplateId: true,
+      ...resolveFigureDescription(item.description, item.application),
+      visualProfile: item.visualProfile,
+      scientificQuestion: item.scientificQuestion,
+      dataProfile: item.dataProfile,
+      inputFiles: [],
+      codeFiles: [],
+      packages: item.packages,
+      tags: item.tags,
+      familyGroups: plotFamilyGroups({ plotFamily: item.plotFamily }),
+      domains: domainsFromKeywords([item.plotFamily, ...item.tags]),
+    });
+    // A long-lived process can see many Libraries and revisions; bound the immutable content cache.
+    if (this.documents.size >= 2048) this.documents.delete(this.documents.keys().next().value!);
+    this.documents.set(key, document);
+    return document;
+  }
+
   async search(context: ProviderContext, request: SearchRequest) {
-    const intent = buildSearchIntent(request);
-    const scored = (await context.library.versionedLibrary.listPublishedEntries(!request.metadataOnly))
-      .filter(({ candidate }) => matchesLocalFilters(candidate, request))
+    const intent = request.browse ? undefined : buildSearchIntent(request);
+    const desired = request.plotFamily ? inferSearchFamilies(request.plotFamily) : [];
+    const scored = (await context.library.versionedLibrary.listPublishedEntries(!request.metadataOnly, request.deferPreviewValidation))
+      .filter(({ candidate }) => matchesLocalFilters(candidate, request, desired))
       .map(({ candidate: item, content, release }) => ({
         item,
         content,
         release,
-        evidence: scoreSearchableTemplate(
-          {
-            templateId: item.templateId,
-            title: item.title,
-            titleEn: item.titleEn,
-            opaqueTemplateId: true,
-            ...resolveFigureDescription(item.description, item.application),
-            visualProfile: item.visualProfile,
-            scientificQuestion: item.scientificQuestion,
-            dataProfile: item.dataProfile,
-            inputFiles: [],
-            codeFiles: [],
-            packages: item.packages,
-            tags: item.tags,
-            familyGroups: plotFamilyGroups({ plotFamily: item.plotFamily }),
-            domains: domainsFromKeywords([item.plotFamily, ...item.tags]),
-          },
-          intent,
-        ),
+        evidence: intent ? scoreSearchDocument(this.searchDocument(item), intent) : browseEvidence,
       }))
       .filter(({ evidence }) => keepSearchHit(evidence.score, request))
       .sort(
@@ -592,7 +610,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
   }
 
   async revision(context: ProviderContext) {
-    return context.catalog.catalog;
+    return context.catalog.sourceIdentity;
   }
 
   async search(context: ProviderContext, request: SearchRequest) {
@@ -831,17 +849,8 @@ export class ModuleCatalogProviderAdapter implements ProviderAdapter {
 
   async revision(context: ProviderContext) {
     const index = moduleCatalogFor(context, this.descriptor.providerId, this.moduleCatalog);
-    return {
-      providerId: this.descriptor.providerId,
-      catalogSha256: index.catalogSha256,
-      modules: index.catalog.modules.map((module) => ({
-        moduleId: module.moduleId,
-        sourceCommit: module.source.commit,
-        archiveCommit: module.archive.commit,
-        archiveSha256: module.archive.sha256,
-        previewSha256: module.preview.sha256,
-      })),
-    };
+    // A signed overlay can withdraw templates without changing the underlying catalog bytes.
+    return { sourceIdentity: index.sourceIdentity, overlay: context.officialOpenFigure?.statusDetails().manifestSha256 ?? null };
   }
 
   async search(context: ProviderContext, request: SearchRequest) {

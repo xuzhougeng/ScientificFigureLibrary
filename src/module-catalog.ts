@@ -1,4 +1,5 @@
 import { sha256 } from "./digests.ts";
+import { PreviewAvailability, regularPreviewFile } from "./preview-availability.ts";
 import { PreviewDownloadStore, PREVIEW_DOWNLOAD_MANIFEST, type PreviewDownloadOptions } from "./preview-downloads.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { canonicalJson, compareCanonicalStrings } from "./canonical-json.ts";
 import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { assertMcpImageBytes } from "./image-validation.ts";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
+import { buildSearchIntent, browseEvidence, compileSearchDocument, type SearchDocument, inferSearchFamilies, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchDocument } from "./search-ranking.ts";
 import {
   assertProviderId,
   moduleArchiveExactSelector,
@@ -642,21 +643,7 @@ function extensionMatchesMediaType(
 
 async function readRegularContainedFile(root: string, relativePath: string) {
   const safe = assertModulePortablePath(relativePath, "asset path");
-  const absoluteRoot = path.resolve(root);
-  const file = path.resolve(absoluteRoot, ...safe.split("/"));
-  const relative = path.relative(absoluteRoot, file);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`asset path escapes its root: ${relativePath}`);
-  }
-  let current = absoluteRoot;
-  for (const [index, part] of safe.split("/").entries()) {
-    current = path.join(current, part);
-    const stat = await fs.lstat(current);
-    if (stat.isSymbolicLink()) throw new Error(`asset path traverses a symlink: ${relativePath}`);
-    if (index < safe.split("/").length - 1 ? !stat.isDirectory() : !stat.isFile()) {
-      throw new Error(`asset path is not a regular file: ${relativePath}`);
-    }
-  }
+  const { file } = await regularPreviewFile(root, safe);
   return new Uint8Array(await fs.readFile(file));
 }
 
@@ -741,6 +728,10 @@ export class ModuleCatalogIndex {
   readonly previewManifest: ModulePreviewManifest;
   readonly sourcePackManifest: ModuleSourcePackManifest;
   readonly assetsDir: string;
+  readonly sourceIdentity: string;
+  private readonly byId: Map<string, ModuleCatalogEntry>;
+  private readonly documents = new Map<string, SearchDocument>();
+  private readonly availability = new PreviewAvailability();
   private readonly downloads?: PreviewDownloadStore;
 
   private constructor(options: {
@@ -757,6 +748,8 @@ export class ModuleCatalogIndex {
     this.sourcePackManifest = options.sourcePackManifest;
     this.assetsDir = options.assetsDir;
     this.downloads = options.downloads;
+    this.byId = new Map(this.catalog.modules.map(module => [module.moduleId, module]));
+    this.sourceIdentity = sha256(canonicalJson([this.catalogSha256, this.previewManifest, this.sourcePackManifest, this.downloads?.cacheIdentity ?? null]));
   }
   get previewDownloads() { return this.downloads; }
 
@@ -892,8 +885,8 @@ export class ModuleCatalogIndex {
     if (options.validatePreviews !== false && !downloads) {
       await Promise.all(
         catalog.modules.flatMap((module) => [
-          result.loadPreview(module, "primary"),
-          result.loadPreview(module, "thumbnail"),
+          result.validateAvailability(module, "primary"),
+          result.validateAvailability(module, "thumbnail"),
         ]),
       );
     }
@@ -901,11 +894,34 @@ export class ModuleCatalogIndex {
   }
 
   get(moduleId: string) {
-    return this.catalog.modules.find((module) => module.moduleId === moduleId);
+    return this.byId.get(moduleId);
+  }
+
+  private searchDocument(module: ModuleCatalogEntry) {
+    const existing = this.documents.get(module.moduleId);
+    if (existing) return existing;
+    const document = compileSearchDocument({
+      templateId: module.moduleId,
+      title: module.title,
+      titleEn: module.titleEn,
+      description: module.description,
+      ...(module.scientificQuestion ? { scientificQuestion: module.scientificQuestion } : {}),
+      application: module.application,
+      dataProfile: module.dataProfile,
+      inputFiles: module.inputFiles,
+      codeFiles: module.codeFiles,
+      packages: module.packages,
+      tags: module.tags,
+      familyGroups: plotFamilyGroups({ plotFamily: module.plotFamily, templateId: module.moduleId, titleEn: module.titleEn }),
+      domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags]),
+    });
+    this.documents.set(module.moduleId, document);
+    return document;
   }
 
   async searchAll(request: import("./types.ts").SearchRequest) {
-    const intent = buildSearchIntent(request);
+    const intent = request.browse ? undefined : buildSearchIntent(request);
+    const desired = request.plotFamily ? inferSearchFamilies(request.plotFamily) : [];
     const scored = this.catalog.modules
       .filter((module) => {
         if (request.assetKind && request.assetKind !== "plot_template") return false;
@@ -920,8 +936,7 @@ export class ModuleCatalogIndex {
           return false;
         }
         if (request.plotFamily) {
-          const desired = buildSearchIntent({ query: request.plotFamily }).families;
-          const actual = buildSearchIntent({ query: module.plotFamily }).families;
+          const actual = inferSearchFamilies(module.plotFamily);
           if (
             desired.length
               ? !desired.some((family) => actual.includes(family))
@@ -934,24 +949,7 @@ export class ModuleCatalogIndex {
       })
       .map((module) => ({
         module,
-        evidence: scoreSearchableTemplate(
-          {
-            templateId: module.moduleId,
-            title: module.title,
-            titleEn: module.titleEn,
-            description: module.description,
-            ...(module.scientificQuestion ? { scientificQuestion: module.scientificQuestion } : {}),
-            application: module.application,
-            dataProfile: module.dataProfile,
-            inputFiles: module.inputFiles,
-            codeFiles: module.codeFiles,
-            packages: module.packages,
-            tags: module.tags,
-            familyGroups: plotFamilyGroups({ plotFamily: module.plotFamily, templateId: module.moduleId, titleEn: module.titleEn }),
-            domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags]),
-          },
-          intent,
-        ),
+        evidence: intent ? scoreSearchDocument(this.searchDocument(module), intent) : browseEvidence,
       }))
       .filter(({ evidence }) => keepSearchHit(evidence.score, request))
       .sort(
@@ -968,7 +966,7 @@ export class ModuleCatalogIndex {
           this.catalogSha256,
           "template",
         );
-        const [previewAvailable, searchPreviewAvailable] = request.metadataOnly ? [false, false] : await Promise.all([
+        const [previewAvailable, searchPreviewAvailable] = request.metadataOnly ? [false, false] : request.deferPreviewValidation ? [true, true] : await Promise.all([
           this.primaryPreviewAvailable(module),
           this.thumbnailAvailable(module),
         ]);
@@ -1084,24 +1082,20 @@ export class ModuleCatalogIndex {
     }
   }
 
+  private validateAvailability(module: ModuleCatalogEntry, role: "primary" | "thumbnail") {
+    const identity = role === "primary" ? module.preview : module.thumbnail;
+    const pin = `${identity.sha256}:${identity.bytes}:${identity.mediaType}`;
+    return this.availability.validate(this.assetsDir, identity.path, pin, () => this.loadPreview(module, role, false));
+  }
+
   async primaryPreviewAvailable(module: ModuleCatalogEntry) {
     if (this.downloads) return this.downloads.has(module.preview.path);
-    try {
-      await this.loadPreview(module, "primary");
-      return true;
-    } catch {
-      return false;
-    }
+    try { await this.validateAvailability(module, "primary"); return true; } catch { return false; }
   }
 
   async thumbnailAvailable(module: ModuleCatalogEntry) {
     if (this.downloads) return this.downloads.has(module.thumbnail.path);
-    try {
-      await this.loadPreview(module, "thumbnail");
-      return true;
-    } catch {
-      return false;
-    }
+    try { await this.validateAvailability(module, "thumbnail"); return true; } catch { return false; }
   }
 
   async previewAvailable(module: ModuleCatalogEntry) {

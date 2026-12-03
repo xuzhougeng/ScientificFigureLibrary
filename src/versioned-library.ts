@@ -2518,6 +2518,8 @@ export class VersionedTemplateLibrary {
    * signatures are unchanged; series files are re-read on every listing.
    */
   private readonly publishedListing = new Map<string, PublishedListingMemo>();
+  // Presence hints must never satisfy an MCP or otherwise verified listing.
+  private readonly deferredPublishedListing = new Map<string, PublishedListingMemo>();
 
   constructor(
     root?: string | LibraryRuntimeSnapshot,
@@ -2792,12 +2794,12 @@ export class VersionedTemplateLibrary {
   }
 
   /** Current Published Heads with their exact content and release; callers receive copies. */
-  async listPublishedEntries(checkPreviews = true): Promise<PublishedVersionedTemplateEntry[]> {
+  async listPublishedEntries(checkPreviews = true, deferPreviewValidation = false): Promise<PublishedVersionedTemplateEntry[]> {
     const heads = (await this.listSeries()).filter((series) => series.publishedHead);
-    const entries = await mapInOrder(heads, (series) => this.publishedEntry(series, checkPreviews));
+    const entries = await mapInOrder(heads, (series) => this.publishedEntry(series, checkPreviews, deferPreviewValidation));
     const current = new Set(heads.map((series) => series.templateId));
-    for (const templateId of this.publishedListing.keys()) {
-      if (!current.has(templateId)) this.publishedListing.delete(templateId);
+    for (const cache of [this.publishedListing, this.deferredPublishedListing]) {
+      for (const templateId of cache.keys()) if (!current.has(templateId)) cache.delete(templateId);
     }
     return entries
       .sort((left, right) => compareCanonicalStrings(left.candidate.templateId, right.candidate.templateId))
@@ -2813,18 +2815,16 @@ export class VersionedTemplateLibrary {
     return (await Promise.all(files.map(fileSignature))).join("|");
   }
 
-  private async publishedEntry(series: TemplateSeriesV1, checkPreviews: boolean): Promise<PublishedListingMemo> {
+  private async publishedEntry(series: TemplateSeriesV1, checkPreviews: boolean, deferPreviewValidation: boolean): Promise<PublishedListingMemo> {
     const head = series.publishedHead!;
     const identity = canonicalJson([head.revisionId, head.contentDigest, head.releaseId, head.publishedAt]);
-    const cached = checkPreviews ? this.publishedListing.get(series.templateId) : undefined;
-    if (
-      cached?.identity === identity &&
-      cached.signature ===
-        (await this.publishedEntrySignature(series.templateId, head.revisionId, head.releaseId, cached.previewFile))
-    ) {
-      return cached;
+    const caches = !checkPreviews ? [] : deferPreviewValidation ? [this.publishedListing, this.deferredPublishedListing] : [this.publishedListing];
+    for (const cache of caches) {
+      const cached = cache.get(series.templateId);
+      if (cached?.identity === identity && cached.signature ===
+          await this.publishedEntrySignature(series.templateId, head.revisionId, head.releaseId, cached.previewFile)) return cached;
+      cache.delete(series.templateId);
     }
-    if (checkPreviews) this.publishedListing.delete(series.templateId);
     // Take the signature before reading so a concurrent rewrite invalidates this entry next time.
     const contentFile = path.join(this.revisionDirectory(series.templateId, head.revisionId), "content.json");
     const before = await Promise.all([fileSignature(contentFile), fileSignature(this.releaseFile(series.templateId, head.releaseId))]);
@@ -2849,15 +2849,18 @@ export class VersionedTemplateLibrary {
           previewFile = resolveContained(this.revisionDirectory(content.templateId, content.revisionId), asset.file);
           previewSignature = await fileSignature(previewFile);
         }
-        const checked = await this.checkedRevisionAsset(content, content.primaryPreview);
-        const extension = path.posix
-          .extname(checked.asset.logicalPath)
-          .toLocaleLowerCase("en-US");
-        if (checked.asset.role !== "visual") {
-          throw new Error("primary preview is not a visual asset");
+        if (deferPreviewValidation) {
+          if (previewFile && asset?.role === "visual") {
+            const stat = await fs.lstat(previewFile);
+            previewAvailable = stat.isFile() && !stat.isSymbolicLink() && stat.size === asset.bytes;
+          }
+        } else {
+          const checked = await this.checkedRevisionAsset(content, content.primaryPreview);
+          if (checked.asset.role !== "visual") throw new Error("primary preview is not a visual asset");
+          const extension = path.posix.extname(checked.asset.logicalPath).toLocaleLowerCase("en-US");
+          assertMcpImageBytes({ bytes: checked.bytes, mimeType: checked.asset.mediaType, extension });
+          previewAvailable = true;
         }
-        assertMcpImageBytes({ bytes: checked.bytes, mimeType: checked.asset.mediaType, extension });
-        previewAvailable = true;
       } catch {
         // Published content remains retrievable and materializable, but search must
         // not advertise malformed, missing, or corrupted bytes as an MCP image.
@@ -2900,7 +2903,11 @@ export class VersionedTemplateLibrary {
       release,
     };
     // A failed preview check is not cached, so transient read errors cannot stick.
-    if (checkPreviews && (previewAvailable || !content.primaryPreview)) this.publishedListing.set(series.templateId, entry);
+    if (checkPreviews) {
+      const cache = deferPreviewValidation ? this.deferredPublishedListing : this.publishedListing;
+      if (!deferPreviewValidation) this.deferredPublishedListing.delete(series.templateId);
+      if (previewAvailable || !content.primaryPreview) cache.set(series.templateId, entry);
+    }
     return entry;
   }
 

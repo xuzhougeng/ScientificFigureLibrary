@@ -239,7 +239,7 @@ test("FigureYa search does not advertise a declared preview with invalid image b
   }
 });
 
-test("FigureYa preview selectors pin bytes and reject stale or tampered previews", async () => {
+test("FigureYa preview selectors pin bytes and reject stale or tampered previews", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "figure-library-stale-preview-"));
   try {
     const module: FigureYaModule = {
@@ -287,6 +287,14 @@ test("FigureYa preview selectors pin bytes and reject stale or tampered previews
     );
 
     const originalIndex = await CatalogIndex.load(root);
+    const imageReads = t.mock.method(fs, "readFile");
+    const readCount = () => imageReads.mock.calls.filter(({ arguments: [file] }) => String(file).endsWith("preview.webp")).length;
+    const [cliMetadata] = await originalIndex.searchAll({ query: "", browse: true, metadataOnly: true, deferPreviewValidation: true });
+    assert.equal(cliMetadata?.previewAvailable, false, "CLI metadata wins over a deferred preview hint");
+    assert.equal(readCount(), 0);
+    const lazy = await originalIndex.searchAll({ query: "", browse: true, deferPreviewValidation: true });
+    assert.equal(lazy[0]?.previewAvailable, true);
+    assert.equal(readCount(), 0, "cold metadata-only gallery reads no preview file");
     const originalResult = (
       await originalIndex.search({ query: "pinnedpreviewuniquemarker", limit: 1 })
     )[0];
@@ -295,7 +303,11 @@ test("FigureYa preview selectors pin bytes and reject stale or tampered previews
       (originalResult?.exactSelector.identity.preview as { digest?: string } | undefined)?.digest,
       sha256(firstBytes),
     );
+    assert.equal(readCount(), 1, "eager listing verifies the preview");
+    await originalIndex.searchAll({ query: "", browse: true });
+    assert.equal(readCount(), 1, "unchanged validated availability uses stat, not preview bytes");
     assert.ok(await originalIndex.preview(originalResult!.exactSelector));
+    assert.equal(readCount(), 2, "opening the preview never trusts the availability cache");
 
     await fs.writeFile(path.join(root, "thumbs", "preview.webp"), replacementBytes);
     const tamperedResult = (
@@ -313,6 +325,7 @@ test("FigureYa preview selectors pin bytes and reject stale or tampered previews
       `${JSON.stringify(figureYaPreviewManifest(catalog, module, replacementBytes))}\n`,
     );
     const reboundIndex = await CatalogIndex.load(root);
+    assert.notEqual(reboundIndex.sourceIdentity, originalIndex.sourceIdentity, "manifest-only change invalidates snapshot identity");
     await assert.rejects(
       reboundIndex.preview(originalResult!.exactSelector),
       /stale FigureYa source selector/u,

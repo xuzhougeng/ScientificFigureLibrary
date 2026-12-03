@@ -28,13 +28,16 @@ function previewFileIdentities(providerId: string, figureYa: CatalogIndex, modul
   ]) ?? [];
 }
 
-async function countCachedPreviewFiles(directory: string, identities: Array<{ sha256: string; extension: string }>) {
-  const expected = new Set(identities.map(identity => `${identity.sha256}${identity.extension}`));
-  if (!expected.size) return 0;
-  let names: string[];
-  try { names = await fs.readdir(directory); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
-  return names.filter(name => expected.has(name)).length;
+// A single directory snapshot serves both galleries. This is a presence count,
+// not evidence that a preview can be displayed or copied.
+async function cachedPreviewNames(directory: string) {
+  try {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    return new Set(entries.filter(entry => entry.isFile() && /^[a-f0-9]{64}\.(png|jpe?g|webp|gif)$/u.test(entry.name)).map(entry => entry.name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set<string>();
+    throw error;
+  }
 }
 
 async function countCachedArchiveFiles(directory: string): Promise<number> {
@@ -66,42 +69,43 @@ export function createGalleryCache(options: {
 }) {
   type Prepared = { plan: { planDigest: string; providerId: string; mode: string; images: number; archives: number; imageDirectory: string; codeDirectory: string }; root: string; contextKey: string; identity: string; expires: number; result?: Promise<unknown>; task?: GalleryCacheTask };
   const plans = new Map<string, Prepared>();
-  const figureYaIdentity = JSON.stringify(options.figureYa.catalog);
+  const figureYaIdentity = options.figureYa.sourceIdentity ?? sha256(JSON.stringify(options.figureYa.catalog ?? null));
   const identity = (providerId: string) => providerId === FIGUREYA_PROVIDER_ID
     ? figureYaIdentity
-    : options.modules()?.catalogSha256;
+    : (options.modules()?.sourceIdentity ?? options.modules()?.catalogSha256);
   const api = {
     status: async () => {
       const library = await options.library();
-      const stateDb = await cacheStateDatabase(library.root);
       const imageDirectory = path.join(library.root, "indexes", "preview-cache", "v1");
-      let imageFiles = 0;
-      try { imageFiles = (await fs.readdir(imageDirectory)).filter(name => /^[a-f0-9]{64}\.(png|jpe?g|webp|gif)$/u.test(name)).length; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      const providers: Record<string, unknown> = {};
-      for (const providerId of [FIGUREYA_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID]) {
-        const codeDirectory = galleryCodeDirectory(library.root, providerId);
-        const sourceIdentity = identity(providerId) ?? "unknown";
-        const archiveCount = providerId === FIGUREYA_PROVIDER_ID
-          ? options.figureYa.catalog.modules.filter(item => item.archiveAvailable).length
-          : options.modules()?.catalog.modules.length ?? 0;
-        const cachedArchiveState = stateDb.get(providerId, "source-archive", sourceIdentity);
-        let codeFiles = cachedArchiveState?.cacheRoot === codeDirectory ? cachedArchiveState.cachedCount : 0;
-        if (!cachedArchiveState || cachedArchiveState.cacheRoot !== codeDirectory) {
-          codeFiles = await countCachedArchiveFiles(codeDirectory);
-          stateDb.put({ providerId, kind: "source-archive", sourceIdentity, cacheRoot: codeDirectory, declaredCount: archiveCount, cachedCount: codeFiles, missingCount: Math.max(0, archiveCount - codeFiles), bytesDeclared: 0, bytesCached: 0, lastScannedAt: new Date().toISOString() });
+      const names = await cachedPreviewNames(imageDirectory);
+      const stateDb = await cacheStateDatabase(library.root);
+      try {
+        const providers: Record<string, unknown> = {};
+        for (const providerId of [FIGUREYA_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID]) {
+          const codeDirectory = galleryCodeDirectory(library.root, providerId);
+          const sourceIdentity = identity(providerId) ?? "unknown";
+          const archiveCount = providerId === FIGUREYA_PROVIDER_ID
+            ? options.figureYa.catalog.modules.filter(item => item.archiveAvailable).length
+            : options.modules()?.catalog.modules.length ?? 0;
+          const cachedArchiveState = stateDb.get(providerId, "source-archive", sourceIdentity);
+          let codeFiles = cachedArchiveState?.cacheRoot === codeDirectory ? cachedArchiveState.cachedCount : 0;
+          if (!cachedArchiveState || cachedArchiveState.cacheRoot !== codeDirectory) {
+            codeFiles = await countCachedArchiveFiles(codeDirectory);
+            stateDb.put({ providerId, kind: "source-archive", sourceIdentity, cacheRoot: codeDirectory, declaredCount: archiveCount, cachedCount: codeFiles, missingCount: Math.max(0, archiveCount - codeFiles), bytesDeclared: 0, bytesCached: 0, lastScannedAt: new Date().toISOString() });
+          }
+          const identities = previewFileIdentities(providerId, options.figureYa, options.modules());
+          const expected = new Set(identities.map(item => item.sha256 + item.extension));
+          const imageFilesForGallery = [...expected].filter(name => names.has(name)).length;
+          const task = [...plans.values()].map(item => item.task).reverse().find(item => item?.providerId === providerId);
+          providers[providerId] = {
+            imageFiles: imageFilesForGallery,
+            codeFiles,
+            ...(cachedArchiveState?.lastCachedAt ? { lastCachedAt: cachedArchiveState.lastCachedAt } : {}),
+            ...(task ? { task: structuredClone(task) } : {}),
+          };
         }
-        const identities = previewFileIdentities(providerId, options.figureYa, options.modules());
-        const imageFilesForGallery = await countCachedPreviewFiles(imageDirectory, identities);
-        const task = [...plans.values()].map(item => item.task).reverse().find(item => item?.providerId === providerId);
-        providers[providerId] = {
-          imageFiles: imageFilesForGallery,
-          codeFiles,
-          ...(cachedArchiveState?.lastCachedAt ? { lastCachedAt: cachedArchiveState.lastCachedAt } : {}),
-          ...(task ? { task: structuredClone(task) } : {}),
-        };
-      }
-      stateDb.close();
-      return { imageFiles, providers };
+        return { imageFiles: names.size, providers };
+      } finally { stateDb.close(); }
     },
     tasks: () => ({ tasks: [...plans.values()].flatMap(item => item.task ? [structuredClone(item.task)] : []) }),
     start: (raw: unknown): { task: GalleryCacheTask } => {
@@ -142,11 +146,12 @@ export function createGalleryCache(options: {
       if (prepared.result) return prepared.result;
       prepared.result = (async () => {
         const current = await options.library();
-        if (Date.now() > prepared.expires || current.contextKey !== prepared.contextKey || identity(prepared.plan.providerId) !== prepared.identity) throw new Error("图库或目录版本已变化，请重新生成缓存计划。");
+        if (Date.now() > prepared.expires || !current.writesEnabled || current.root !== prepared.root || current.contextKey !== prepared.contextKey || identity(prepared.plan.providerId) !== prepared.identity) throw new Error("图库或目录版本已变化，请重新生成缓存计划。");
         const { plan } = prepared;
         const result = { images: 0, archives: 0, downloadedArchives: 0, failures: [] as Array<{ item: string; message: string }> };
         const check = async () => {
-          if ((await options.library()).contextKey !== prepared.contextKey || identity(plan.providerId) !== prepared.identity) throw new Error("图库位置或版本已变化，本次缓存已停止。");
+          const current = await options.library();
+          if (!current.writesEnabled || current.root !== prepared.root || current.contextKey !== prepared.contextKey || identity(plan.providerId) !== prepared.identity) throw new Error("图库位置或版本已变化，本次缓存已停止。");
           for (const relative of ["", "indexes", "indexes/preview-cache", "indexes/preview-cache/v1", "source-packs", path.relative(prepared.root, plan.codeDirectory)]) {
             try { const stat = await fs.lstat(path.join(prepared.root, relative)); if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("缓存路径必须为图库内的真实目录"); }
             catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -160,6 +165,7 @@ export function createGalleryCache(options: {
         };
         const saveImage = async (image: { bytes: Uint8Array; extension: string } | undefined) => {
           if (!image) throw new Error("此条目没有可用图片");
+          await check(); // Preview loading may have waited on a network request.
           await fs.mkdir(plan.imageDirectory, { recursive: true });
           const file = path.join(plan.imageDirectory, sha256(image.bytes) + image.extension);
           await replaceFileAtomically(file, image.bytes);
@@ -183,13 +189,15 @@ export function createGalleryCache(options: {
             });
           }
         }
-        const stateDb = await cacheStateDatabase(current.root);
-        const cachedAt = new Date().toISOString();
-        const sourceIdentity = prepared.identity;
+        await check();
         if (plan.mode !== "images") {
-          stateDb.put({ providerId: plan.providerId, kind: "source-archive", sourceIdentity, cacheRoot: plan.codeDirectory, declaredCount: plan.archives, cachedCount: result.archives, missingCount: Math.max(0, plan.archives - result.archives), bytesDeclared: 0, bytesCached: 0, lastScannedAt: cachedAt, lastCachedAt: cachedAt, lastVerifiedAt: cachedAt });
+          const cachedAt = new Date().toISOString();
+          const sourceIdentity = prepared.identity;
+          const stateDb = await cacheStateDatabase(current.root);
+          try {
+            stateDb.put({ providerId: plan.providerId, kind: "source-archive", sourceIdentity, cacheRoot: plan.codeDirectory, declaredCount: plan.archives, cachedCount: result.archives, missingCount: Math.max(0, plan.archives - result.archives), bytesDeclared: 0, bytesCached: 0, lastScannedAt: cachedAt, lastCachedAt: cachedAt, lastVerifiedAt: cachedAt });
+          } finally { stateDb.close(); }
         }
-        stateDb.close();
         return result;
       })();
       return prepared.result;

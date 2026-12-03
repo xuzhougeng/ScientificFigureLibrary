@@ -245,3 +245,20 @@ test("default preview cache follows the selected Library when an existing store 
   process.env.SFL_PREVIEW_CACHE_DIR = path.join(dir, "outside");
   assert.throws(() => previewCacheDirectory(), /inside the selected Library/u);
 });
+
+test("equal-length manifests with changed pins do not share cache state; inventory skips undeclared misses", async t => {
+  const { dir, cacheDirectory } = await fixture(t);
+  const store = (await PreviewDownloadStore.load(dir, "test", [file], { cacheDirectory }))!;
+  const changed = { ...file, sha256: "a".repeat(64) };
+  await fs.writeFile(path.join(dir, PREVIEW_DOWNLOAD_MANIFEST), JSON.stringify(manifest([changed])));
+  const second = (await PreviewDownloadStore.load(dir, "test", [changed], { cacheDirectory }))!;
+  assert.match(store.cacheIdentity, /^[0-9a-f]{64}$/u);
+  assert.notEqual(store.cacheIdentity, second.cacheIdentity);
+  await fs.mkdir(cacheDirectory);
+  await fs.writeFile(path.join(cacheDirectory, `${file.sha256}.png`), png);
+  const stats = t.mock.method(fs, "lstat");
+  assert.equal((await second.inspect()).cached, 0);
+  assert.equal(stats.mock.calls.some(call => String(call.arguments[0]).includes(changed.sha256)), false);
+  assert.equal(await store.present(file.path), true);
+  assert.equal(await second.present(file.path), false);
+});

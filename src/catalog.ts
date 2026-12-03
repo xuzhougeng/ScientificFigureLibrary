@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { sha256 } from "./digests.ts";
+import { PreviewAvailability, regularPreviewFile } from "./preview-availability.ts";
 import { PreviewDownloadStore, type PreviewDownloadOptions } from "./preview-downloads.ts";
 import { isPlotFamilyGroup, PLOT_FAMILY_GROUPS, type PlotFamilyGroup } from "./plot-family-groups.ts";
 import { DOMAINS, isDomainId, type DomainId } from "./domains.ts";
-import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchableTemplate } from "./search-ranking.ts";
+import { buildSearchIntent, compareSearchHits, keepSearchHit, normalizeSearchText, scoreSearchDocument, compileSearchDocument, type SearchDocument, browseEvidence, inferSearchFamilies } from "./search-ranking.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -76,6 +78,7 @@ function previewMediaType(file: string) {
 }
 
 function excerpt(module: FigureYaModule, terms: string[]): string {
+  if (!terms.length) return module.requirement.slice(0, 420);
   const text = module.fullText;
   const lower = normalizeSearchText(text);
   let matchIndex = -1;
@@ -101,12 +104,10 @@ function figureYaLanguages(module: FigureYaModule) {
 }
 
 function figureYaFamilies(module: FigureYaModule) {
-  return buildSearchIntent({
-    query: `${module.moduleId} ${module.title} ${module.requirement} ${module.application}`,
-  }).families;
+  return inferSearchFamilies(`${module.moduleId} ${module.title} ${module.requirement} ${module.application}`);
 }
 
-function matchesFigureYaFilters(module: FigureYaModule, request: SearchRequest) {
+function matchesFigureYaFilters(module: FigureYaModule, request: SearchRequest, requested: string[], families: string[], languages: string[]) {
   if (request.assetKind && request.assetKind !== "plot_template") return false;
   if (request.reviewStatus && request.reviewStatus !== "not_reviewed") return false;
   if (request.codeStatus) {
@@ -115,15 +116,13 @@ function matchesFigureYaFilters(module: FigureYaModule, request: SearchRequest) 
   }
   if (
     request.language &&
-    !figureYaLanguages(module).some(
+    !languages.some(
       (language) => language.toLocaleLowerCase() === request.language?.toLocaleLowerCase(),
     )
   ) {
     return false;
   }
   if (request.plotFamily) {
-    const requested = buildSearchIntent({ query: request.plotFamily }).families;
-    const families = figureYaFamilies(module);
     if (requested.length) return requested.some((family) => families.includes(family));
     return normalizeSearchText(module.fullText).includes(normalizeSearchText(request.plotFamily));
   }
@@ -288,15 +287,23 @@ export class CatalogIndex {
   readonly catalog: FigureYaCatalog;
   readonly assetsDir: string;
 
+  readonly sourceIdentity: string;
+  private readonly byId: Map<string, FigureYaModule>;
+  private readonly documents = new Map<string, SearchDocument>();
+  private readonly facets = new Map<string, { languages: string[]; families: string[] }>();
+  private readonly availability = new PreviewAvailability();
   private readonly downloads?: PreviewDownloadStore;
   private readonly taxonomy: Map<string, FigureYaTaxonomyEntry>;
   private constructor(
     catalog: FigureYaCatalog,
     assetsDir: string,
+    sourceIdentity: string,
     downloads?: PreviewDownloadStore,
     taxonomy = new Map<string, FigureYaTaxonomyEntry>(),
   ) {
     this.catalog = catalog;
+    this.byId = new Map(catalog.modules.map(module => [module.moduleId, module]));
+    this.sourceIdentity = sourceIdentity;
     this.assetsDir = assetsDir;
     this.downloads = downloads;
     this.taxonomy = taxonomy;
@@ -309,10 +316,13 @@ export class CatalogIndex {
     const raw = await fs.readFile(path.join(assetsDir, "catalog.json"), "utf8");
     const catalog: unknown = JSON.parse(raw);
     validateFigureYaCatalog(catalog);
+    const hash = createHash("sha256").update(raw);
     try {
+      const manifest = await fs.readFile(path.join(assetsDir, PREVIEW_MANIFEST), "utf8");
+      hash.update("\0preview\0").update(manifest);
       applyPreviewManifest(
         catalog,
-        JSON.parse(await fs.readFile(path.join(assetsDir, PREVIEW_MANIFEST), "utf8")) as unknown,
+        JSON.parse(manifest) as unknown,
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -327,11 +337,14 @@ export class CatalogIndex {
     const downloads = await PreviewDownloadStore.load(assetsDir, FIGUREYA_PROVIDER_ID, expected, downloadOptions);
     let taxonomy = new Map<string, FigureYaTaxonomyEntry>();
     try {
-      taxonomy = parseFigureYaTaxonomy(JSON.parse(await fs.readFile(path.join(assetsDir, TAXONOMY_FILE), "utf8")) as unknown);
+      const metadata = await fs.readFile(path.join(assetsDir, TAXONOMY_FILE), "utf8");
+      hash.update("\0taxonomy\0").update(metadata);
+      taxonomy = parseFigureYaTaxonomy(JSON.parse(metadata) as unknown);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    return new CatalogIndex(catalog, assetsDir, downloads, taxonomy);
+    if (downloads) hash.update("\0downloads\0").update(downloads.cacheIdentity);
+    return new CatalogIndex(catalog, assetsDir, hash.digest("hex"), downloads, taxonomy);
   }
 
   private async loadPreview(module: FigureYaModule, allowDownload = true) {
@@ -350,23 +363,7 @@ export class CatalogIndex {
       if (!mimeType || mimeType !== identity.mediaType) throw new Error("Downloaded preview MIME disagrees with the catalog");
       return { bytes, mimeType, extension: path.posix.extname(previewPath).toLowerCase() };
     }
-    const file = path.resolve(this.assetsDir, ...previewPath.split("/"));
-    const relative = path.relative(path.resolve(this.assetsDir), file);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-      throw new Error(`unsafe preview path for ${module.moduleId}`);
-    }
-    let current = path.resolve(this.assetsDir);
-    const parts = previewPath.split("/");
-    for (const [index, part] of parts.entries()) {
-      current = path.join(current, part);
-      const stat = await fs.lstat(current);
-      if (stat.isSymbolicLink()) {
-        throw new Error(`preview path traverses a symbolic link for ${module.moduleId}`);
-      }
-      if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()) {
-        throw new Error(`preview is not a regular file for ${module.moduleId}`);
-      }
-    }
+    const { file } = await regularPreviewFile(this.assetsDir, previewPath);
     const bytes = new Uint8Array(await fs.readFile(file));
     const extension = path.extname(file).toLocaleLowerCase();
     const mimeType = previewMediaType(file);
@@ -386,49 +383,67 @@ export class CatalogIndex {
   async previewAvailable(module: FigureYaModule) {
     if (this.downloads) return this.downloads.has(module.primaryPreview ?? module.thumbnail ?? "");
     try {
-      return Boolean(await this.loadPreview(module));
+      const file = module.primaryPreview ?? module.thumbnail;
+      const identity = figureYaPreviewIdentity(module);
+      if (!file || !identity) return false;
+      const pin = `${identity.digest}:${identity.bytes}:${identity.mediaType}`;
+      await this.availability.validate(this.assetsDir, file, pin, () => this.loadPreview(module, false));
+      return true;
     } catch {
       return false;
     }
   }
 
   get(moduleId: string) {
-    return this.catalog.modules.find((module) => module.moduleId === moduleId);
+    return this.byId.get(moduleId);
+  }
+
+  private moduleFacets(module: FigureYaModule) {
+    let facets = this.facets.get(module.moduleId);
+    if (!facets) this.facets.set(module.moduleId, facets = { languages: figureYaLanguages(module), families: figureYaFamilies(module) });
+    return facets;
+  }
+
+  private searchDocument(module: FigureYaModule) {
+    const existing = this.documents.get(module.moduleId);
+    if (existing) return existing;
+    const taxonomy = this.taxonomy.get(module.moduleId);
+    const document = compileSearchDocument({
+      templateId: module.moduleId,
+      title: module.title,
+      description: module.requirement,
+      application: module.application,
+      dataProfile: module.inputSummary,
+      inputFiles: module.inputFiles,
+      codeFiles: module.codeFiles,
+      packages: module.packages,
+      ...(taxonomy
+        ? {
+            // The reviewed groups and domains are searchable by their Chinese labels as well.
+            derivedTags: true,
+            tags: [
+              ...taxonomy.groups.map((group) => PLOT_FAMILY_GROUPS.find((item) => item.id === group)?.label ?? group),
+              ...taxonomy.domains.map((domain) => DOMAINS.find((item) => item.id === domain)?.label ?? domain),
+            ],
+            familyGroups: taxonomy.groups,
+            domains: taxonomy.domains,
+          }
+        : {}),
+    });
+    this.documents.set(module.moduleId, document);
+    return document;
   }
 
   async searchAll(request: SearchRequest): Promise<TemplateCandidate[]> {
-    const intent = buildSearchIntent(request);
+    const intent = request.browse ? undefined : buildSearchIntent(request);
+    const requested = request.plotFamily ? inferSearchFamilies(request.plotFamily) : [];
     const matches = this.catalog.modules
-      .filter((module) => matchesFigureYaFilters(module, request))
-      .map((module) => {
-        const taxonomy = this.taxonomy.get(module.moduleId);
-        const evidence = scoreSearchableTemplate(
-          {
-            templateId: module.moduleId,
-            title: module.title,
-            description: module.requirement,
-            application: module.application,
-            dataProfile: module.inputSummary,
-            inputFiles: module.inputFiles,
-            codeFiles: module.codeFiles,
-            packages: module.packages,
-            ...(taxonomy
-              ? {
-                  // The reviewed groups and domains are searchable by their Chinese labels as well.
-                  derivedTags: true,
-                  tags: [
-                    ...taxonomy.groups.map((group) => PLOT_FAMILY_GROUPS.find((item) => item.id === group)?.label ?? group),
-                    ...taxonomy.domains.map((domain) => DOMAINS.find((item) => item.id === domain)?.label ?? domain),
-                  ],
-                  familyGroups: taxonomy.groups,
-                  domains: taxonomy.domains,
-                }
-              : {}),
-          },
-          intent,
-        );
-        return { module, evidence };
+      .filter(module => {
+        if (!request.plotFamily && !request.language) return matchesFigureYaFilters(module, request, requested, [], []);
+        const { families, languages } = this.moduleFacets(module);
+        return matchesFigureYaFilters(module, request, requested, families, languages);
       })
+      .map(module => ({ module, evidence: intent ? scoreSearchDocument(this.searchDocument(module), intent) : browseEvidence }))
       .filter(({ evidence }) => keepSearchHit(evidence.score, request))
       .sort(
         (left, right) =>
@@ -442,13 +457,16 @@ export class CatalogIndex {
         if (module.archiveAvailable && !module.archiveSha256) {
           warnings.push("归档使用旧版 Git blob SHA-1 身份；获取后会计算并锁定 SHA-256");
         }
-        const previewAvailable = !request.metadataOnly && await this.previewAvailable(module);
+        const previewAvailable = !request.metadataOnly && (request.deferPreviewValidation
+          ? Boolean((module.primaryPreview ?? module.thumbnail) && figureYaPreviewIdentity(module))
+          : await this.previewAvailable(module));
         if ((module.primaryPreview ?? module.thumbnail) && !previewAvailable) {
           warnings.push("目录声明的预览未通过路径、SHA-256、格式或图像结构完整性校验");
         }
         warnings.push("上游代码尚未经过本地审核，也未由 ScientificFigureLibrary 执行");
         const exactSelector = figureYaCandidateSelector(this.catalog, module, "template");
         const taxonomy = this.taxonomy.get(module.moduleId);
+        const facets = this.moduleFacets(module);
         return {
           templateId: module.moduleId,
           providerId: FIGUREYA_PROVIDER_ID,
@@ -478,8 +496,8 @@ export class CatalogIndex {
               }
             : undefined,
           assetKind: "plot_template" as const,
-          language: figureYaLanguages(module)[0] ?? "none",
-          plotFamily: figureYaFamilies(module)[0] ?? "",
+          language: facets.languages[0] ?? "none",
+          plotFamily: facets.families[0] ?? "",
           ...(taxonomy?.groups.length ? { familyGroups: taxonomy.groups } : {}),
           ...(taxonomy?.domains.length ? { domains: taxonomy.domains } : {}),
           ...(taxonomy?.kind ? { templateKind: taxonomy.kind } : {}),

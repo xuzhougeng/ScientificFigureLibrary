@@ -156,6 +156,12 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
     @Published var failedPrefetchIds: Set<String> = []
     private var pages: [Int: (JSON, JSON)] = [:]
     private var starting = false
+    private let thumbnailImages: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
 
     func perform(_ task: @escaping () async throws -> Void) {
         if busy { return }
@@ -314,9 +320,24 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
         if let previous = pages[result["pageIndex"].int - 1] { result = previous.0; thumbnails = previous.1 }
     }
     func thumbnail(_ candidate: JSON, from scopedThumbnails: JSON? = nil) -> NSImage? {
-        let value = (scopedThumbnails ?? thumbnails)[candidate["candidateId"].string]["previewDataUrl"].string
-        guard let payload = value.split(separator: ",", maxSplits: 1).last, let data = Data(base64Encoded: String(payload)) else { return nil }
-        return NSImage(data: data)
+        let id = candidate["candidateId"].string
+        let preview = (scopedThumbnails ?? thumbnails)[id]
+        let value = preview["previewDataUrl"].string
+        guard !value.isEmpty else { return nil }
+        // The candidate ID already includes its result scope (also for favorite details).
+        let digest = preview["previewSha256"].string
+        let key = (digest.isEmpty ? "candidate:\(id)" : "sha256:\(digest)") as NSString
+        if let cached = thumbnailImages.object(forKey: key) { return cached }
+        guard let payload = value.split(separator: ",", maxSplits: 1).last,
+              let data = Data(base64Encoded: String(payload)), let image = NSImage(data: data) else { return nil }
+        let decodedBytes = image.representations.reduce(0.0) { cost, rep in
+            cost + Double(max(0, rep.pixelsWide)) * Double(max(0, rep.pixelsHigh)) * 4
+        }
+        let cost = Double(data.count) + decodedBytes
+        if cost <= Double(thumbnailImages.totalCostLimit) {
+            thumbnailImages.setObject(image, forKey: key, cost: Int(cost))
+        }
+        return image
     }
     func loadFavorites() async throws { favorites = try await backend.request("favorites")["items"].array }
     func favorite(_ candidate: JSON) -> JSON? {

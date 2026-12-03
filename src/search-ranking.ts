@@ -323,13 +323,19 @@ function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+// Static vocabulary and repeated query terms share bounded, non-stateful matchers.
+const phraseMatchers = new Map<string, RegExp | string>();
 function containsPhrase(text: string, phrase: string) {
-  const normalizedPhrase = normalizeSearchText(phrase);
-  if (/^[a-z0-9][a-z0-9 ._+-]*$/u.test(normalizedPhrase)) {
-    const pattern = escapeRegex(normalizedPhrase).replace(/ /gu, "\\s+");
-    return new RegExp(`(?:^|[^a-z0-9])${pattern}(?=$|[^a-z0-9])`, "u").test(text);
+  let matcher = phraseMatchers.get(phrase);
+  if (matcher === undefined) {
+    const normalized = normalizeSearchText(phrase);
+    matcher = /^[a-z0-9][a-z0-9 ._+-]*$/u.test(normalized)
+      ? new RegExp(`(?:^|[^a-z0-9])${escapeRegex(normalized).replace(/ /gu, "\\s+")}(?=$|[^a-z0-9])`, "u")
+      : normalized;
+    if (phraseMatchers.size >= 2048) phraseMatchers.clear();
+    phraseMatchers.set(phrase, matcher);
   }
-  return text.includes(normalizedPhrase);
+  return typeof matcher === "string" ? text.includes(matcher) : matcher.test(text);
 }
 
 function tokens(value: string) {
@@ -362,6 +368,16 @@ function hanPairs(value: string) {
   return [...pairs];
 }
 
+function matchingFamilies(familyText: string) {
+  const families = FIGURE_FAMILIES.filter(family => family.triggers.some(trigger => containsPhrase(familyText, trigger)));
+  return families.some(family => family.id === "volcano") ? families.filter(family => family.id !== "scatter") : families;
+}
+
+/** The family-only projection of buildSearchIntent, without tokens, concepts or ranking. */
+export function inferSearchFamilies(text: string) {
+  return matchingFamilies(correctSearchTypos(normalizeSearchText(text))).map(family => family.id as string);
+}
+
 export function buildSearchIntent(request: SearchRequest): SearchIntent {
   const weighted = new Map<string, number>();
   const add = (value: string, weight: number) => {
@@ -387,12 +403,7 @@ export function buildSearchIntent(request: SearchRequest): SearchIntent {
   const familyText = normalizeSearchText(
     [query, request.visualProfile].filter(Boolean).join(" "),
   );
-  let families = FIGURE_FAMILIES.filter((family) =>
-    family.triggers.some((trigger) => containsPhrase(familyText, trigger)),
-  );
-  if (families.some((family) => family.id === "volcano")) {
-    families = families.filter((family) => family.id !== "scatter");
-  }
+  const families = matchingFamilies(familyText);
   for (const family of families) {
     add(family.id, 12);
     for (const trigger of family.triggers) add(trigger, 8);
@@ -492,10 +503,8 @@ function explainMatch(
   return { kind: "inferred", reason: reason.slice(0, 160).replace(/[\uD800-\uDBFF]$/u, "") };
 }
 
-export function scoreSearchableTemplate(
-  template: SearchableTemplate,
-  intent: SearchIntent,
-): SearchEvidence {
+/** Pure snapshot preparation: retain original fields for literal evidence alongside normalized scoring text. */
+export function compileSearchDocument(template: SearchableTemplate) {
   const prose = {
     description: markdownPlainText(template.description),
     application: markdownPlainText(template.application),
@@ -556,11 +565,25 @@ export function scoreSearchableTemplate(
     },
   ] as const;
 
+  const identifierWords = familyWords(`${template.templateId} ${title}`);
+  const compactTemplateId = template.opaqueTemplateId ? "" : normalizeSearchText(template.templateId).replace(/[^a-z0-9]+/gu, "");
+  return { template, prose, fields, identifierWords, compactTemplateId };
+}
+
+export type SearchDocument = ReturnType<typeof compileSearchDocument>;
+export const browseEvidence: SearchEvidence = { score: 1, matchedTerms: [], familyMatches: [], reasons: ["图库浏览"] };
+
+export function scoreSearchableTemplate(template: SearchableTemplate, intent: SearchIntent): SearchEvidence {
+  return scoreSearchDocument(compileSearchDocument(template), intent);
+}
+
+export function scoreSearchDocument(document: SearchDocument, intent: SearchIntent): SearchEvidence {
+  const { template, prose, fields, identifierWords, compactTemplateId } = document;
   let score = 0;
   let specificMatch = false;
   const matchedTerms = new Set<string>();
   const fieldMatches = new Map<string, string[]>();
-  const identifierWords = familyWords(`${template.templateId} ${title}`);
+
   const weakHits: Array<{ term: string; field: string; score: number }> = [];
   for (const term of intent.terms) {
     const generic = GENERIC_TERMS.has(term.value);
@@ -608,7 +631,7 @@ export function scoreSearchableTemplate(
   }
 
   const identifier = fields[0].value;
-  const compactTemplateId = template.opaqueTemplateId ? "" : normalizeSearchText(template.templateId).replace(/[^a-z0-9]+/gu, "");
+
   const description = fields[2].value;
   const application = `${fields[4].value} ${fields[7].value}`;
   const familyMatches = [];

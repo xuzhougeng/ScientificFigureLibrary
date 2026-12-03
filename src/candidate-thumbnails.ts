@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import type { TemplateCandidate } from "./types.ts";
 import type { LoadedProviderPreview } from "./provider-registry.ts";
 import type { LocalThumbnailStore } from "./local/thumbnails.ts";
@@ -6,6 +7,15 @@ import {
   mapPool, MIN_DATA_URL_BUDGET_BYTES, prepareThumbnailImage, prepareTransportImage, SEARCH_CONCURRENCY,
   SEARCH_MAX_PAGE_DATA_URL_BYTES, searchPerImageBudget, searchPreviewPageRemainingMs,
 } from "./transport-image.ts";
+
+type ThumbnailStore = Pick<LocalThumbnailStore, "register"> & Partial<Pick<LocalThumbnailStore, "registerFile">>;
+
+/** Cache files belong to a canonical Library; the store verifies containment and SHA on every read. */
+export async function registerTransport(store: ThumbnailStore, image: import("./transport-image.ts").PreparedTransportImage, root: string) {
+  return image.cacheFile && store.registerFile
+    ? store.registerFile(image.transportSha256, { file: image.cacheFile, root: await realpath(root), length: image.transportBytes.byteLength, mimeType: image.transportMime })
+    : store.register(image.transportBytes, image.transportMime, image.transportSha256);
+}
 
 interface ThumbnailSource {
   libraryRoot: string;
@@ -42,7 +52,7 @@ async function hydrateCandidatePreviews(options: {
   source: ThumbnailSource;
   perImageBudget?: number;
   /** Local web client: register a URL thumbnail instead of inlining a data URL. */
-  thumbnails?: Pick<LocalThumbnailStore, "register">;
+  thumbnails?: ThumbnailStore;
 }) {
   const needed = options.candidates.filter(
     (candidate) => candidate.searchPreviewAvailable ?? candidate.previewAvailable,
@@ -93,7 +103,7 @@ async function hydrateCandidatePreviews(options: {
               : {}),
             searchPreviewStatus: "ready" as const,
             ...(options.thumbnails
-              ? { previewUrl: options.thumbnails.register(transport.transportBytes, transport.transportMime) }
+              ? { previewUrl: await registerTransport(options.thumbnails, transport, options.source.libraryRoot) }
               : { previewDataUrl: transport.dataUrl }),
             previewMimeType: preview.mimeType,
             previewByteLength: preview.byteLength,
@@ -156,9 +166,13 @@ async function hydrateCandidatePreviews(options: {
 
 /** Model-visible candidates never contain the thumbnail image or its local URL. */
 export async function prepareCandidatePage(
-  resultSetId: string, page: TemplateCandidate[], source: ThumbnailSource, thumbnails?: Pick<LocalThumbnailStore, "register">,
+  resultSetId: string, page: TemplateCandidate[], source: ThumbnailSource, thumbnails?: ThumbnailStore,
+  lazyThumbnail?: (resultSetId: string, candidateId: string) => string,
 ) {
-  const candidates = await hydrateCandidatePreviews({ candidates: page, source, thumbnails });
+  // A lazy card only names a deferred lookup. Do not load bytes, mark it ready, or advertise a verified image URI.
+  const candidates = lazyThumbnail ? page.map(candidate => (candidate.searchPreviewAvailable ?? candidate.previewAvailable)
+    ? { ...candidate, previewUrl: lazyThumbnail(resultSetId, scopedCandidateId(resultSetId, candidate)) }
+    : candidate) : await hydrateCandidatePreviews({ candidates: page, source, thumbnails });
   const candidatePreviews: Record<
     string,
     ({ previewDataUrl: string } | { previewUrl: string }) & {
@@ -178,7 +192,7 @@ export async function prepareCandidatePage(
         previewSha256: candidate.previewSha256,
       };
     }
-    return { ...visible, candidateId, ...(previewDataUrl || previewUrl ? { thumbnailUri: candidateImageUri(resultSetId, candidateId) } : {}) };
+    return { ...visible, candidateId, ...(!lazyThumbnail && (previewDataUrl || previewUrl) ? { thumbnailUri: candidateImageUri(resultSetId, candidateId) } : {}) };
   });
   return { visibleCandidates, candidatePreviews };
 }

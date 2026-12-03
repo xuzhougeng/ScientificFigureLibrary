@@ -296,6 +296,8 @@ const GGSCI: Record<string, string[]> = {
 };
 const GGSCI_NAMES = "npg|aaas|nejm|lancet|jama|jco|bmj|ucscgb|d3|observable|locuszoom|igv|cosmic|uchicago|startrek|tron|futurama|rickandmorty|simpsons|flatui|frontiers|gsea|material";
 
+const GGSCI_CALL = new RegExp(`\\b(?:scale_(?:colou?r|fill)_|pal_)(${GGSCI_NAMES})\\s*\\(`, "gu");
+
 /** Five evenly spaced steps of each viridis-family map. */
 const VIRIDIS: Record<string, string[]> = {
   viridis: ["#440154", "#3B528B", "#21908C", "#5DC863", "#FDE725"],
@@ -369,21 +371,25 @@ export function codeLanguage(file: string): CodeLanguage | undefined {
 }
 
 /** Code lines of a file with their 1-based line numbers; R Markdown contributes only its fenced chunks. */
-function codeLines(file: string, text: string) {
-  const lines = text.split(/\r?\n/u).map((value, index) => ({ value, line: index + 1 }));
-  if (!/\.(?:rmd|qmd)$/iu.test(file)) return lines.map((entry) => ({ ...entry, language: codeLanguage(file)! }));
-  const result: Array<{ value: string; line: number; language: CodeLanguage }> = [];
+function* codeLines(file: string, text: string) {
+  const language = codeLanguage(file)!;
+  const markdown = /\.(?:rmd|qmd)$/iu.test(file);
   let chunk: CodeLanguage | "other" | undefined;
-  for (const entry of lines) {
-    const fence = /^\s*```+\s*(?:\{\s*([A-Za-z]+)[^}]*\})?/u.exec(entry.value);
+  let line = 0;
+  for (const value of text.split(/\r?\n/u)) {
+    line++;
+    if (!markdown) {
+      yield { value, line, language };
+      continue;
+    }
+    const fence = /^\s*```+\s*(?:\{\s*([A-Za-z]+)[^}]*\})?/u.exec(value);
     if (fence) {
       if (chunk) chunk = undefined;
       else chunk = /^r$/iu.test(fence[1] ?? "") ? "r" : /^python$/iu.test(fence[1] ?? "") ? "python" : "other";
       continue;
     }
-    if (chunk && chunk !== "other") result.push({ ...entry, language: chunk });
+    if (chunk && chunk !== "other") yield { value, line, language: chunk };
   }
-  return result;
 }
 
 /**
@@ -438,7 +444,7 @@ export function extractCodeColors(
         if (seen) seen.count += 1;
         else named.set(name, { name, ...(resolved.hex ? { hex: resolved.hex } : {}), count: 1, file: file.path, line: entry.line });
       }
-      for (const match of code.matchAll(new RegExp(`\\b(?:scale_(?:colou?r|fill)_|pal_)(${GGSCI_NAMES})\\s*\\(`, "gu"))) {
+      for (const match of code.matchAll(GGSCI_CALL)) {
         addPalette("ggsci", match[1]!, GGSCI[match[1]!], file.path, entry.line);
       }
       for (const match of code.matchAll(/\bbrewer\.pal\s*\(\s*(?:n\s*=\s*)?[^,()]*,\s*(?:name\s*=\s*)?["']([A-Za-z0-9]+)["']/gu)) {

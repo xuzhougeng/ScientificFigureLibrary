@@ -27,8 +27,7 @@ const CACHE_FILE = /^[a-f0-9]{64}\.(png|jpe?g|webp|gif)$/u;
 const PREFETCH_CONCURRENCY = 4;
 const cacheExtension = (relative: string) => path.posix.extname(relative).toLowerCase();
 
-export function previewCacheDirectory() {
-  const root = resolveLibraryRuntimeSnapshotSync().root;
+export function previewCacheDirectory(root = resolveLibraryRuntimeSnapshotSync().root) {
   const override = process.env.SFL_PREVIEW_CACHE_DIR;
   if (override) {
     const relative = path.relative(root, override);
@@ -89,92 +88,95 @@ async function mapPool<T, R>(items: readonly T[], limit: number, mapper: (item: 
   return output;
 }
 
-async function previewCacheEntries(directory: string) {
-  const entries: Array<{ file: string; bytes: number }> = [];
-  for (const name of (await fs.readdir(directory)).sort()) {
-    if (!CACHE_FILE.test(name)) continue;
-    const file = path.join(directory, name);
-    const stat = await fs.lstat(file);
-    if (!stat.isFile() || stat.isSymbolicLink()) continue;
-    entries.push({ file, bytes: stat.size });
+// A presence inventory is not a verified preview. Only read() can return image bytes.
+type CacheInventory = { directory: string; exists: boolean; sizes: Map<string, number> };
+async function cacheInventory(directory: string, libraryRoot?: string): Promise<CacheInventory> {
+  const sizes = new Map<string, number>();
+  try { await assertPreviewCacheDirectory(directory, libraryRoot); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { directory, exists: false, sizes };
+    throw error;
   }
-  return entries;
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  await mapPool(entries.filter(entry => entry.isFile() && CACHE_FILE.test(entry.name)), 8, async entry => {
+    try {
+      const stat = await fs.lstat(path.join(directory, entry.name));
+      if (stat.isFile() && !stat.isSymbolicLink()) sizes.set(entry.name, stat.size);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  });
+  return { directory, exists: true, sizes };
 }
 
-async function assertPreviewCacheDirectory(directory: string) {
-  const stat = await fs.lstat(directory);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("Preview cache must be a regular directory");
-}
-
-async function galleryStatuses(galleries: PreviewCacheGallery[] = [], refreshProviderId?: string, refreshAll = false) {
-  const directory = previewCacheDirectory();
-  const stateDb = await cacheStateDatabase(resolveLibraryRuntimeSnapshotSync().root);
-  try {
-    return await Promise.all(galleries.map(async ({ providerId, sourceLabel, store }) => {
-      const cached = stateDb.get(providerId, "preview", store.cacheIdentity);
-      if (cached?.cacheRoot === directory && !store.needsCacheStateRefresh && !refreshAll && providerId !== refreshProviderId) {
-        return { providerId, sourceLabel, declared: cached.declaredCount, cached: cached.cachedCount,
-          missing: cached.missingCount, bytesDeclared: cached.bytesDeclared, bytesCached: cached.bytesCached,
-          ...(cached.lastCachedAt ? { lastCachedAt: cached.lastCachedAt } : {}),
-          ...(cached.lastVerifiedAt ? { lastVerifiedAt: cached.lastVerifiedAt } : {}) };
-      }
-      const current = await store.inspect();
-      const now = new Date().toISOString();
-      const cacheChanged = providerId === refreshProviderId || store.needsCacheStateRefresh;
-      const previousCachedAt = cached?.lastCachedAt;
-      stateDb.put({ providerId, kind: "preview", sourceIdentity: store.cacheIdentity, sourceLabel,
-        cacheRoot: directory, declaredCount: current.declared, cachedCount: current.cached,
-        missingCount: current.missing, bytesDeclared: current.bytesDeclared, bytesCached: current.bytesCached,
-        lastScannedAt: now, ...(cacheChanged ? { lastCachedAt: now } : previousCachedAt ? { lastCachedAt: previousCachedAt } : {}), lastVerifiedAt: now });
-      store.markCacheStateClean();
-      return { providerId, sourceLabel, ...current, lastVerifiedAt: now };
-    }));
-  } finally { stateDb.close(); }
+async function assertPreviewCacheDirectory(directory: string, libraryRoot?: string, allowMissing = false) {
+  const parts = libraryRoot ? path.relative(libraryRoot, directory).split(path.sep).filter(Boolean) : [];
+  let current = libraryRoot ?? directory;
+  for (const part of ["", ...parts]) {
+    current = path.join(current, part);
+    try {
+      const stat = await fs.lstat(current);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("Preview cache must be a regular directory");
+    } catch (error) {
+      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+  }
 }
 
 export async function inspectPreviewCache(options: { galleries?: PreviewCacheGallery[]; refreshProviderId?: string; refreshAll?: boolean } = {}): Promise<PreviewCacheStatus> {
-  const galleries = await galleryStatuses(options.galleries, options.refreshProviderId, options.refreshAll);
-  const directory = previewCacheDirectory();
-  try {
-    await assertPreviewCacheDirectory(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { schema: "figure-library.preview-cache.v1", directory, exists: false, fileCount: 0, bytes: 0, galleries };
-    }
-    throw error;
+  const root = resolveLibraryRuntimeSnapshotSync().root;
+  const directory = previewCacheDirectory(root);
+  const inventories = new Map<string, CacheInventory>();
+  const inventory = await cacheInventory(directory, root);
+  inventories.set(directory, inventory);
+  const galleries: PreviewCacheGalleryStatus[] = [];
+  if (options.galleries?.length) {
+    const stateDb = await cacheStateDatabase(root);
+    try {
+      for (const { providerId, sourceLabel, store } of options.galleries) {
+        const cacheRoot = store.configuredDirectory ?? directory;
+        const own = inventories.get(cacheRoot) ?? await cacheInventory(cacheRoot);
+        inventories.set(cacheRoot, own);
+        const current = store.inventoryCounts(own.sizes);
+        const previous = stateDb.get(providerId, "preview", store.cacheIdentity);
+        const cached = previous?.cacheRoot === cacheRoot ? previous : undefined;
+        const changed = store.needsCacheStateRefresh || options.refreshProviderId === providerId;
+        const now = new Date().toISOString();
+        const lastCachedAt = changed ? now : cached?.lastCachedAt;
+        const refresh = !cached || changed || options.refreshAll || current.cached !== cached.cachedCount || current.bytesCached !== cached.bytesCached;
+        const lastVerifiedAt = refresh ? now : cached.lastVerifiedAt;
+        if (refresh) stateDb.put({ providerId, kind: "preview", sourceIdentity: store.cacheIdentity, sourceLabel,
+          cacheRoot, declaredCount: current.declared, cachedCount: current.cached, missingCount: current.missing,
+          bytesDeclared: current.bytesDeclared, bytesCached: current.bytesCached, lastScannedAt: now,
+          ...(lastCachedAt ? { lastCachedAt } : {}), ...(lastVerifiedAt ? { lastVerifiedAt } : {}) });
+        store.markCacheStateClean();
+        galleries.push({ providerId, sourceLabel, ...current, ...(lastCachedAt ? { lastCachedAt } : {}), ...(lastVerifiedAt ? { lastVerifiedAt } : {}) });
+      }
+    } finally { stateDb.close(); }
   }
-  const entries = await previewCacheEntries(directory);
-  return {
-    schema: "figure-library.preview-cache.v1",
-    directory,
-    exists: true,
-    fileCount: entries.length,
-    bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
-    galleries,
-  };
+  return { schema: "figure-library.preview-cache.v1", directory, exists: inventory.exists, fileCount: inventory.sizes.size,
+    bytes: [...inventory.sizes.values()].reduce((sum, bytes) => sum + bytes, 0), galleries };
 }
 
 export async function clearPreviewCache() {
-  const current = await inspectPreviewCache();
-  if (!current.exists) return { ...current, removed: 0, bytesFreed: 0 };
-  const entries = await previewCacheEntries(current.directory);
-  for (const entry of entries) await fs.unlink(entry.file);
-  for (const name of await fs.readdir(current.directory)) {
-    if (!name.endsWith(".tmp")) continue;
-    const file = path.join(current.directory, name);
+  const libraryRoot = resolveLibraryRuntimeSnapshotSync().root;
+  const directory = previewCacheDirectory(libraryRoot);
+  const result = { schema: "figure-library.preview-cache.v1" as const, directory, exists: false, fileCount: 0, bytes: 0,
+    galleries: [] as PreviewCacheGalleryStatus[], removed: 0, bytesFreed: 0 };
+  try { await assertPreviewCacheDirectory(directory, libraryRoot); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return result; throw error; }
+  result.exists = true;
+  for (const name of await fs.readdir(directory)) {
+    const image = CACHE_FILE.test(name);
+    if (!image && !name.endsWith(".tmp")) continue;
+    const file = path.join(directory, name);
+    if (previewCacheDirectory() !== directory) throw new Error("Preview cache location changed");
+    await assertPreviewCacheDirectory(directory, libraryRoot);
     const stat = await fs.lstat(file);
-    if (stat.isFile() && !stat.isSymbolicLink()) await fs.unlink(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) continue;
+    await fs.unlink(file);
+    if (image) { result.removed++; result.bytesFreed += stat.size; }
   }
-  return {
-    schema: "figure-library.preview-cache.v1" as const,
-    directory: current.directory,
-    exists: true,
-    fileCount: 0,
-    bytes: 0,
-    galleries: current.galleries,
-    removed: entries.length,
-    bytesFreed: entries.reduce((sum, entry) => sum + entry.bytes, 0),
-  };
+  return result;
 }
 
 export async function prefetchPreviewCache(providerId: string, galleries: PreviewCacheGallery[]): Promise<PreviewCachePrefetchResult> {
@@ -191,16 +193,20 @@ export class PreviewDownloadStore {
   private readonly files: Map<string, PreviewDownloadFile>;
   private readonly fetcher: Pick<SecureProviderSourceFetcher, "fetch">;
   private readonly configuredCache?: string;
-  private get cache() { return this.configuredCache ?? previewCacheDirectory(); }
+  get configuredDirectory() { return this.configuredCache; }
+  readonly cacheIdentity: string;
+  private cacheLocation() {
+    if (this.configuredCache) return { directory: this.configuredCache };
+    const root = resolveLibraryRuntimeSnapshotSync().root;
+    return { directory: previewCacheDirectory(root), root };
+  }
   private readonly manifest: z.infer<typeof ManifestSchema>;
   private constructor(manifest: z.infer<typeof ManifestSchema>, options: PreviewDownloadOptions) {
     this.manifest = manifest;
+    this.cacheIdentity = sha256(JSON.stringify(manifest));
     this.files = new Map(manifest.files.map(file => [file.path, file]));
     this.fetcher = options.fetcher ?? new SecureProviderSourceFetcher({ timeoutMs: 15000, maxRedirects: 2 });
     this.configuredCache = options.cacheDirectory ? path.resolve(options.cacheDirectory) : undefined;
-  }
-  get cacheIdentity() {
-    return `${this.manifest.providerId}:${this.manifest.repository}:${this.manifest.commit}:${this.files.size}`;
   }
   get needsCacheStateRefresh() { return this.cacheStateDirty; }
   markCacheStateClean() { this.cacheStateDirty = false; }
@@ -223,26 +229,35 @@ export class PreviewDownloadStore {
     return new PreviewDownloadStore(manifest, options);
   }
   has(relative: string) { return this.files.has(relative); }
-  private cacheFile(identity: PreviewDownloadFile) {
-    return path.join(this.cache, identity.sha256 + cacheExtension(identity.path));
-  }
-  private async cachedBytes(identity: PreviewDownloadFile) {
+  private async cachedBytes(identity: PreviewDownloadFile, cache: string) {
     try {
-      const stat = await fs.lstat(this.cacheFile(identity));
+      const stat = await fs.lstat(path.join(cache, identity.sha256 + cacheExtension(identity.path)));
       if (stat.isFile() && !stat.isSymbolicLink() && stat.size === identity.bytes) return stat.size;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     return 0;
   }
+  async present(relative: string) {
+    const identity = this.files.get(relative);
+    if (!identity) return false;
+    const { directory: cache, root } = this.cacheLocation();
+    try { await assertPreviewCacheDirectory(cache, root); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+    return (await this.cachedBytes(identity, cache)) > 0;
+  }
   async inspect() {
+    const { directory, root } = this.cacheLocation();
+    return this.inventoryCounts((await cacheInventory(directory, root)).sizes);
+  }
+  inventoryCounts(sizes: ReadonlyMap<string, number>) {
     let cached = 0;
     let bytesCached = 0;
     let bytesDeclared = 0;
     for (const identity of this.files.values()) {
       bytesDeclared += identity.bytes;
-      const size = await this.cachedBytes(identity);
-      if (size > 0) {
+      const size = sizes.get(identity.sha256 + cacheExtension(identity.path));
+      if (size === identity.bytes) {
         cached += 1;
         bytesCached += size;
       }
@@ -257,8 +272,7 @@ export class PreviewDownloadStore {
   }
   async prefetch(concurrency = PREFETCH_CONCURRENCY) {
     const results = await mapPool([...this.files.keys()], concurrency, async (relative) => {
-      const identity = this.files.get(relative)!;
-      if (await this.cachedBytes(identity) > 0) return { status: "cached" as const };
+      if (await this.present(relative)) return { status: "cached" as const };
       try {
         await this.read(relative, true);
         return { status: "downloaded" as const };
@@ -284,10 +298,16 @@ export class PreviewDownloadStore {
   async read(relative: string, allowDownload = true): Promise<Uint8Array> {
     const identity = this.files.get(relative);
     if (!identity) throw new Error("Preview download identity is not declared");
-    const cache = this.cache;
-    await fs.mkdir(cache, { recursive: true });
-    const directory = await fs.lstat(cache);
-    if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error("Preview cache must be a regular directory");
+    const { directory: cache, root } = this.cacheLocation();
+    if (allowDownload) {
+      await assertPreviewCacheDirectory(cache, root, true);
+      await fs.mkdir(cache, { recursive: true });
+    }
+    try { await assertPreviewCacheDirectory(cache, root); }
+    catch (error) {
+      if (!allowDownload && (error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("preview_unavailable: confirmed preview is no longer cached; view it again");
+      throw error;
+    }
     const cacheFile = path.join(cache, identity.sha256 + cacheExtension(identity.path));
     try {
       const stat = await fs.lstat(cacheFile);
@@ -306,6 +326,8 @@ export class PreviewDownloadStore {
       const url = `https://raw.githubusercontent.com/${this.manifest.repository}/${this.manifest.commit}/${relativeUrl}`;
       const fetched = await this.fetcher.fetch(url, { maxBytes: identity.bytes, mediaTypes: [identity.mediaType, "application/octet-stream"] });
       const bytes = this.verify(fetched.bytes, identity);
+      if (this.cacheLocation().directory !== cache) throw new Error("Preview cache location changed during download");
+      await assertPreviewCacheDirectory(cache, root);
       await replaceFileAtomically(cacheFile, bytes, 0o600);
       this.cacheStateDirty = true;
       return bytes;

@@ -36,20 +36,34 @@ function render(tasks: GalleryCacheTask[]) {
     }
   }
 }
-export async function refreshCacheTasks() {
-  const result = await api<{ tasks: GalleryCacheTask[] }>("gallery-cache/tasks");
-  render(result.tasks);
-  const completed = result.tasks.some(task => task.state !== "running" && states.get(task.id) !== task.state);
-  for (const task of result.tasks) states.set(task.id, task.state);
-  if (completed) await onCompleted?.();
+let timer: number | undefined;
+let pending: Promise<void> | undefined;
+let running = false;
+function schedule() {
+  window.clearTimeout(timer);
+  if (watching && !document.hidden && running) timer = window.setTimeout(check, 1500);
+}
+function check() {
+  void refreshCacheTasks().catch(() => { note.textContent = "暂时无法更新任务进度，可返回此窗口重试。"; });
+}
+export function refreshCacheTasks(watchingNewTask = false): Promise<void> {
+  if (pending) return watchingNewTask ? pending.then(() => refreshCacheTasks(true)) : pending;
+  if (watchingNewTask) running = true;
+  pending = api<{ tasks: GalleryCacheTask[] }>("gallery-cache/tasks").then(async ({ tasks }) => {
+    running = tasks.some(task => task.state === "running");
+    render(tasks);
+    note.textContent = "可继续浏览或刷新页面；退出本地服务会中断任务。";
+    const completed = tasks.some(task => task.state !== "running" && states.get(task.id) !== task.state && (states.has(task.id) || watchingNewTask));
+    for (const task of tasks) states.set(task.id, task.state);
+    if (completed) await onCompleted?.();
+  }).finally(() => { pending = undefined; schedule(); });
+  return pending;
 }
 export function watchCacheTasks(completed?: () => Promise<void>) {
   onCompleted = completed;
-  if (watching) return; watching = true; document.body.append(panel);
-  const poll = async () => {
-    try { await refreshCacheTasks(); note.textContent = "可继续浏览或刷新页面；退出本地服务会中断任务。"; }
-    catch { note.textContent = "暂时无法更新任务进度，正在尝试重新连接…"; }
-    setTimeout(() => void poll(), 1500);
-  };
-  void poll();
+  if (watching) return;
+  watching = true; document.body.append(panel);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) window.clearTimeout(timer); else check(); });
+  window.addEventListener("focus", () => { if (!document.hidden) check(); });
+  check();
 }
