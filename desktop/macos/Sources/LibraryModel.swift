@@ -295,7 +295,7 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
         let showSync = result == .null || result["candidates"].array.isEmpty
         if showSync { syncingGallery = true }
         defer { if showSync { syncingGallery = false } }
-        var arguments: [String: JSON] = ["limit": .integer(12)]
+        var arguments: [String: JSON] = ["limit": .integer(24)]
         if !customTagFilter.isEmpty { arguments["customTag"] = text(customTagFilter) }
         if !provider.isEmpty { arguments["providerIds"] = .array([text(provider)]) }
         try display(await backend.request("gallery", object(arguments)))
@@ -305,7 +305,7 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
         let showSync = result == .null || result["candidates"].array.isEmpty
         if showSync { syncingGallery = true }
         defer { if showSync { syncingGallery = false } }
-        var arguments: [String: JSON] = ["query": text(query), "limit": .integer(12)]
+        var arguments: [String: JSON] = ["query": text(query), "limit": .integer(24)]
         if !customTagFilter.isEmpty { arguments["customTag"] = text(customTagFilter) }
         if !provider.isEmpty { arguments["providerIds"] = .array([text(provider)]) }
         if !dataProfile.isEmpty { arguments["dataProfile"] = text(dataProfile) }
@@ -314,7 +314,7 @@ enum DirectoryBindingKind: Equatable { case library, workspace }
     func nextPage() async throws {
         let cursor = result["pagination"]["nextCursor"]
         guard !cursor.string.isEmpty else { return }
-        try display(await backend.request("call", object(["name": text("figure_library_search_page"), "arguments": object(["resultSetId": result["resultSetId"], "cursor": cursor]) ])))
+        try display(await backend.request("gallery-page", object(["resultSetId": result["resultSetId"], "cursor": cursor, "thumbnailDelivery": text("inline")])))
     }
     func previousPage() {
         if let previous = pages[result["pageIndex"].int - 1] { result = previous.0; thumbnails = previous.1 }

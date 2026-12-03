@@ -2,7 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SFL_BRAND_ICON_DATA_URI } from "../brand.ts";
 import { bindModalScrollLock, mountExactPreviewImage, openCandidateDetail, renderCandidateCards, type DetailViewElements } from "../view.ts";
 import { BrowsingSession } from "../browsing-session.ts";
-import { MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
+import { LOCAL_GALLERY_PAGE_SIZE, MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
 import { parseSearchResult, type Candidate, type SearchResult } from "../search-result.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { api, call, details, fetchExactImage, inlineExactImage, LocalHttpError, record, records, requireResult, upload } from "./api.ts";
@@ -479,7 +479,7 @@ function displayResult(value: CallToolResult) { display(readSearchPage(value)); 
 function galleryArgs() {
   const provider = el<HTMLSelectElement>("search-provider").value;
   const customTag = el<HTMLSelectElement>("search-custom-tag").value;
-  return { limit: 12, thumbnailDelivery: "lazy", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
+  return { limit: LOCAL_GALLERY_PAGE_SIZE, thumbnailDelivery: "lazy", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
 }
 function refreshFilterControls() {
   const query = input("search-query").value.trim();

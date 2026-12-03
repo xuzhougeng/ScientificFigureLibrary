@@ -199,8 +199,8 @@ let libraryGreen = Color(red: 0.14, green: 0.42, blue: 0.30)
                                 .onTapGesture {
                                     let id = candidate["candidateId"].string
                                     if selected { model.selectedReferences.removeValue(forKey: id) }
-                                    else if model.selectedReferences.count < 12 { model.selectedReferences[id] = candidate }
-                                    else { model.error = "一次最多选择 12 个参考。" }
+                                    else if model.selectedReferences.count < 24 { model.selectedReferences[id] = candidate }
+                                    else { model.error = "一次最多选择 24 个参考。" }
                                 }
                             }
                             .padding(14)

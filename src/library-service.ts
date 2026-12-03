@@ -80,7 +80,7 @@ import { VersionedTemplateLibrary } from "./versioned-library.ts";
 import { VERSION } from "./version.ts";
 import { outcome, outcomeText, terminal } from "./tool-outcome.ts";
 import { defineGuidanceOperations } from "./guidance.ts";
-import type { LocalOperations } from "./local/contracts.ts";
+import { LOCAL_GALLERY_PAGE_SIZE, MAX_LOCAL_GALLERY_PAGE_SIZE, type LocalOperations } from "./local/contracts.ts";
 import { createReferenceCache } from "./local/reference-cache.ts";
 import { LocalThumbnailStore } from "./local/thumbnails.ts";
 import { OperationRegistry, resourceTemplate } from "./service/operations.ts";
@@ -1538,7 +1538,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     gallery: async (raw) => {
       const input = z.object({
         providerIds: z.array(z.string().min(1).max(200)).min(1).max(16).optional(),
-        limit: z.number().int().min(1).max(12).optional(),
+        limit: z.number().int().min(1).max(MAX_LOCAL_GALLERY_PAGE_SIZE).optional(),
         query: z.string().max(2000).optional(),
         dataProfile: z.string().max(2000).optional(),
         customTag: z.string().trim().min(1).max(40).optional(),
@@ -1556,7 +1556,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
             browse: !input.query?.trim(),
             dataProfile: input.dataProfile,
             providerIds: input.providerIds ?? registry.defaultProviderIds(),
-            limit: input.limit ?? 12,
+            limit: input.limit ?? LOCAL_GALLERY_PAGE_SIZE,
             ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
             ...(input.domain ? { domain: input.domain } : {}),
           },

@@ -90,6 +90,12 @@ test("a fresh default gallery search finds a newly Published exact title ahead o
     const plan = record(data(await service.execute("figure_library_plan_bind_global", { libraryDirectory: libraryRoot, migrationMode: "none" })).plan);
     await service.execute("figure_library_apply_bind_global", { planDigest: plan.planDigest, operationId: "lookup-bind" });
     await ensureLibraryRootMarker(libraryRoot);
+    const page = data(await service.local.gallery({ thumbnailDelivery: "lazy" }));
+    assert.equal((page.candidates as unknown[]).length, 24, "local gallery defaults to 24 cards");
+    const next = data(await service.local.galleryPage({ resultSetId: page.resultSetId, cursor: record(page.pagination).nextCursor, thumbnailDelivery: "lazy" }));
+    assert.equal((next.candidates as unknown[]).length, 24);
+    const mcp = data(await service.execute("figure_library_search", { query: "heatmap" }));
+    assert.equal((mcp.candidates as unknown[]).length, 6, "MCP keeps its smaller inline page");
     const query = "UX-示例点图";
     const search = async (query: string, providerIds?: string[]) => data(await service.local.gallery({ query, limit: 1, providerIds }));
     const before = await search(query);
