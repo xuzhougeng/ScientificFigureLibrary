@@ -521,6 +521,34 @@ test("favorites endpoints authenticate, persist across sessions and open only th
   assert.deepEqual((await api("/api/favorites")).items, []);
 });
 
+test("bootstrap needs a local session and returns only first-paint state", async t => {
+  const { local, request, api } = await isolated(t);
+  const anonymous = await fetch(local.origin + "/api/bootstrap");
+  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.headers.get("cache-control"), "no-store");
+  const response = await request("/api/bootstrap");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const snapshot = record(await response.json());
+  assert.deepEqual(Object.keys(snapshot).sort(), ["canShutdown", "customTags", "favorites", "sources", "status", "version"]);
+  const state = await api("/api/state");
+  assert.equal(snapshot.version, state.version); assert.equal(snapshot.canShutdown, state.canShutdown);
+  assert.ok(data(snapshot.status).setup);
+  assert.ok(records(record(data(snapshot.sources).result).sources).some(source => source.providerId === "org.figureya.module"));
+  assert.deepEqual(snapshot.customTags, await api("/api/custom-tags"));
+  assert.deepEqual(snapshot.favorites, await api("/api/favorites"));
+});
+
+function lazyCardUrl(response: Record<string, unknown>) {
+  const cards = records(data(response).candidates);
+  assert.ok(cards.length);
+  assert.doesNotMatch(JSON.stringify(response), /data:image|"previewDataUrl"|"thumbnailUri"/u);
+  const metadata = record(record(response._meta).candidatePreviews);
+  const url = String(record(metadata[String(cards[0]!.candidateId)]).previewUrl);
+  assert.match(url, /^\/api\/thumb-lazy\/[a-f0-9]{64}$/u);
+  return url;
+}
+
 test("local gallery and library cards use cached, authenticated thumbnail URLs instead of inline images", async (t) => {
   const { local, api, call, request, overrides } = await isolated(t);
   const binding = record(data(await call("figure_library_plan_bind_global", { libraryDirectory: overrides.FIGURE_LIBRARY_DIR, migrationMode: "none" })).plan);
@@ -547,7 +575,27 @@ test("local gallery and library cards use cached, authenticated thumbnail URLs i
   await call("figure_library_apply_publish_working_revision", { planDigest: publication.planDigest, operationId: "thumb-publish", expectedTemplateId: planned.templateId, expectedSeriesDigest: publication.expectedSeriesDigest }, true);
 
   const decode = async (response: Response) => PNG.sync.read(Buffer.from(await response.arrayBuffer()));
-  const gallery = await api("/api/gallery", { query: "thumbfixture", providerIds: ["org.scientificfigurelibrary.local"], thumbnailDelivery: "url" });
+  const filter = { query: "thumbfixture", providerIds: ["org.scientificfigurelibrary.local"] };
+  const deferred = await api("/api/gallery", { ...filter, thumbnailDelivery: "lazy" });
+  const lazyUrl = lazyCardUrl(deferred);
+  const lazyCard = records(data(deferred).candidates)[0]!;
+  assert.notEqual(lazyCard.searchPreviewStatus, "ready", "declaring a file is not verification of card bytes");
+  const unauthorized = await fetch(local.origin + lazyUrl);
+  assert.equal(unauthorized.status, 401); assert.equal(unauthorized.headers.get("cache-control"), "no-store");
+  for (const invalid of ["0".repeat(64), "not-a-token"]) {
+    const unknown = await request(`/api/thumb-lazy/${invalid}`);
+    assert.equal(unknown.status, 404); assert.equal(unknown.headers.get("cache-control"), "no-store");
+  }
+  const other = await startLocalHttp({ service: await createLibraryService({ registry: createDefaultProviderRegistry() }) });
+  try {
+    const foreign = await fetch(other.origin + lazyUrl, { headers: { Authorization: `Bearer ${other.token}` } });
+    assert.equal(foreign.status, 404); assert.equal(foreign.headers.get("cache-control"), "no-store");
+  } finally { await other.close(); }
+  const deferredThumb = await request(lazyUrl);
+  assert.equal(deferredThumb.status, 200);
+  assert.equal(deferredThumb.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  assert.equal((await decode(deferredThumb)).width, 480);
+  const gallery = await api("/api/gallery", { ...filter, thumbnailDelivery: "url" });
   // Callers that do not opt in (the native macOS client) keep inline thumbnails.
   const inline = await api("/api/gallery", { query: "thumbfixture", providerIds: ["org.scientificfigurelibrary.local"] });
   assert.match(JSON.stringify(record(inline._meta).candidatePreviews), /"previewDataUrl":"data:image\//u);
@@ -575,6 +623,22 @@ test("local gallery and library cards use cached, authenticated thumbnail URLs i
   assert.equal(data(exact).transportSha256, hash(Buffer.from(String(exactImage.data), "base64")));
   assert.notEqual(data(exact).transportSha256, hash(thumbBytes));
 
+  const exactUrl = await api("/api/preview", { resultSetId: data(deferred).resultSetId, providerId: lazyCard.providerId, exactSelector: lazyCard.exactSelector, delivery: "url" });
+  assert.doesNotMatch(JSON.stringify(exactUrl), /data:image|;base64|"type":"image"/u);
+  const transport = data(exactUrl);
+  assert.match(String(transport.transportSha256), /^[a-f0-9]{64}$/u);
+  assert.equal(transport.previewUrl, `/api/thumb/${transport.transportSha256}`);
+  const binary = await request(String(transport.previewUrl));
+  assert.equal(binary.status, 200);
+  assert.equal(binary.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  assert.equal(binary.headers.get("content-type"), transport.transportMime);
+  const displayed = hash(new Uint8Array(await binary.arrayBuffer()));
+  assert.equal(displayed, transport.transportSha256); assert.notEqual(displayed, hash(thumbBytes));
+  const confirmation = { previewChallenge: transport.previewChallenge, confirmedBy: "user", imageLoaded: true };
+  assert.equal(code(await api("/api/confirm", { ...confirmation, displayedImageSha256: hash(thumbBytes) })), "preview_display_mismatch");
+  const receipt = await api("/api/confirm", { ...confirmation, displayedImageSha256: displayed });
+  assert.equal(code(receipt), "preview_confirmed_local"); assert.equal(typeof data(receipt).previewReceipt, "string");
+
   const item = records(data(await api("/api/library")).items)[0]!;
   assert.equal(item.previewAvailable, true);
   const query = new URLSearchParams({ templateId: String(item.templateId), revisionId: String(item.revisionId), contentDigest: String(item.contentDigest) });
@@ -596,4 +660,13 @@ test("local gallery and library cards use cached, authenticated thumbnail URLs i
   const next = await api("/api/gallery-page", { resultSetId: data(first).resultSetId, cursor: record(data(first).pagination).nextCursor });
   assert.equal(record(data(next).pagination).pageIndex, 2);
   assert.doesNotMatch(JSON.stringify(next), /data:image/u);
+  const lazyFirst = await api("/api/gallery", { query: "volcano", limit: 1, providerIds: ["org.figureya.module"], thumbnailDelivery: "lazy" });
+  const firstUrl = lazyCardUrl(lazyFirst);
+  const lazyNext = await api("/api/gallery-page", { resultSetId: data(lazyFirst).resultSetId, cursor: record(data(lazyFirst).pagination).nextCursor, thumbnailDelivery: "lazy" });
+  assert.equal(record(data(lazyNext).pagination).pageIndex, 2);
+  assert.notEqual(lazyCardUrl(lazyNext), firstUrl);
+  const added = await api("/api/favorites", { action: "add", resultSetId: data(deferred).resultSetId, candidateId: lazyCard.candidateId });
+  const opened = await api("/api/favorites", { action: "open", id: records(added.items)[0]!.id, thumbnailDelivery: "lazy" });
+  lazyCardUrl(opened);
+  assert.deepEqual(records(data(opened).candidates)[0]!.exactSelector, lazyCard.exactSelector);
 });

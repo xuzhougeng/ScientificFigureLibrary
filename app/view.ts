@@ -31,14 +31,17 @@ export function mountExactPreviewImage(options: {
   onError: () => void;
 }) {
   const image = options.document.createElement("img");
+  image.dataset.exactPreview = "true";
   image.alt = options.alt;
   image.decoding = "async";
   options.elements.confirmButton.disabled = true;
   image.addEventListener("load", () => {
+    if (image.parentElement !== options.elements.preview) return;
     options.elements.confirmButton.disabled = false;
     options.onLoaded();
   });
   image.addEventListener("error", () => {
+    if (image.parentElement !== options.elements.preview) return;
     options.elements.confirmButton.disabled = true;
     options.onError();
   });
@@ -196,14 +199,17 @@ function appendPreviewImage(
   size: "thumbnail" | "detail",
 ) {
   const status = candidate.searchPreviewStatus ?? candidate.previewStatus;
-  const source = candidate.previewDataUrl ??
-    (candidate.previewUrl && LOCAL_THUMBNAIL_URL.test(candidate.previewUrl) ? candidate.previewUrl : undefined);
-  if (status === "ready" && source) {
+  const deferred = candidate.previewUrl && /^\/api\/thumb-lazy\/[a-f0-9]{64}$/u.test(candidate.previewUrl) &&
+    candidate.searchPreviewAvailable !== false && (!candidate.searchPreviewStatus || candidate.searchPreviewStatus === "ready");
+  const source = deferred ? candidate.previewUrl : status === "ready" ? candidate.previewDataUrl ??
+    (candidate.previewUrl && LOCAL_THUMBNAIL_URL.test(candidate.previewUrl) ? candidate.previewUrl : undefined) : undefined;
+  if (source) {
     const image = element(document, "img");
-    image.src = source;
     image.alt = `${candidate.title} ${size === "thumbnail" ? "候选缩略图" : "候选详情图"}`;
     image.decoding = "async";
     if (size === "thumbnail") image.loading = "lazy";
+    image.addEventListener("error", () => image.replaceWith(element(document, "span", "preview-status", "缩略图暂不可用")), { once: true });
+    image.src = source;
     container.append(image);
     return;
   }
@@ -221,6 +227,7 @@ export function renderCandidateCards(options: {
   selectionPurpose?: string;
   showDetailAction?: boolean;
   showSelectionControl?: boolean;
+  allowSelect?: (candidate: Candidate) => boolean;
   onToggleSelect?: (candidate: Candidate, selected: boolean) => void;
   onDetail: (
     candidate: Candidate,
@@ -229,7 +236,8 @@ export function renderCandidateCards(options: {
   ) => void;
 }) {
   const { document, cards, empty, result } = options;
-  cards.replaceChildren();
+  const byId = new Map<string, HTMLElement>();
+  const fragment = document.createDocumentFragment();
   empty.hidden = result.candidates.length > 0;
   const interactiveSelector = "button, input, a, label, summary, select, textarea";
 
@@ -318,15 +326,13 @@ export function renderCandidateCards(options: {
       card.dataset.selected = selected ? "true" : "false";
       titleButton.setAttribute("aria-pressed", selected ? "true" : "false");
     };
-    const toggleSelection = () => {
-      const selected = card.dataset.selected !== "true";
+    const updateSelection = (selected: boolean) => {
+      if (selected && options.allowSelect?.(candidate) === false) { applySelected(false); return; }
       applySelected(selected);
       options.onToggleSelect?.(candidate, selected);
     };
-    selectBox.addEventListener("change", () => {
-      applySelected(selectBox.checked);
-      options.onToggleSelect?.(candidate, selectBox.checked);
-    });
+    const toggleSelection = () => updateSelection(card.dataset.selected !== "true");
+    selectBox.addEventListener("change", () => updateSelection(selectBox.checked));
     titleButton.addEventListener("click", (event) => {
       event.stopPropagation();
       toggleSelection();
@@ -344,8 +350,11 @@ export function renderCandidateCards(options: {
     applySelected(Boolean(options.selectedIds?.has(candidate.candidateId)));
     if (options.showSelectionControl !== false) card.append(selectLabel);
     card.append(selectBadge, previewButton, content);
-    cards.append(card);
+    byId.set(candidate.candidateId, card);
+    fragment.append(card);
   }
+  cards.replaceChildren(fragment);
+  return byId;
 }
 
 function appendDetailSection(
@@ -458,6 +467,15 @@ export function openCandidateDetail(options: {
   const preview = element(document, "div", "detail-preview");
   if (saveFlow) {
     preview.classList.add("detail-preview-pending");
+    if (candidate.previewUrl || candidate.previewDataUrl) {
+      appendPreviewImage(document, preview, candidate, "detail");
+      const placeholder = preview.querySelector("img");
+      if (placeholder) {
+        placeholder.classList.add("detail-preview-placeholder");
+        placeholder.dataset.previewPlaceholder = "true";
+        placeholder.alt = `${candidate.title} 缩略图（非精确预览）`;
+      }
+    }
     preview.append(element(document, "p", "", "正在加载精确图片…"));
   } else {
     appendPreviewImage(document, preview, candidate, "detail");

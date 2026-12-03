@@ -3,7 +3,7 @@ import {
   formatColors,
   sampleColor,
   type ColorCopyFormat,
-  type RgbaImage,
+  type ImagePalette,
 } from "../../src/color-palette.ts";
 
 import type { ReferenceCodeColors } from "../../src/local/reference-cache.ts";
@@ -29,19 +29,20 @@ function inkFor(hex: string) {
   return luminance > 150 ? "#1d2a23" : "#ffffff";
 }
 
-function imagePixels(document: Document, image: HTMLImageElement): RgbaImage | undefined {
-  if (!image.complete || !image.naturalWidth) return undefined;
+function imagePalette(document: Document, image: HTMLImageElement): ImagePalette | undefined {
+  const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return undefined;
   try {
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-    return { width: pixels.width, height: pixels.height, data: pixels.data };
+    // Sample original inks instead of blending thin marks into the background.
+    context.imageSmoothingEnabled = false;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return extractImagePalette(context.getImageData(0, 0, canvas.width, canvas.height));
   } catch {
-    // A cross-origin image would taint the canvas; local previews are same-origin or data URLs.
+    // Cross-origin images would taint the canvas.
     return undefined;
   }
 }
@@ -161,44 +162,59 @@ export function mountColorPanel(options: {
   preview.after(panel);
   preview.append(loupe);
 
-  let pixels: RgbaImage | undefined;
-  let currentImage: HTMLImageElement | undefined;
+  const win = document.defaultView!;
+  let currentImage: HTMLImageElement | null = null;
   let picking = false;
+  let disposed = false;
+  let frame: number | undefined;
+  let cropCanvas: HTMLCanvasElement | undefined;
 
   const renderPicked = () => {
     pickGroup.row.replaceChildren(...picked.map((hex) => swatch(hex)));
     copyPicked.hidden = picked.length === 0;
   };
   const setPicking = (value: boolean) => {
-    picking = value && Boolean(pixels);
+    picking = value && !pickToggle.disabled && !disposed;
     pickToggle.setAttribute("aria-pressed", String(picking));
     pickToggle.textContent = picking ? "结束取色" : "开始取色";
     preview.classList.toggle("color-picking", picking);
     if (!picking) loupe.hidden = true;
   };
-  const pointOf = (event: MouseEvent) => {
-    if (!pixels || !currentImage) return undefined;
+  // Only the active eyedropper needs native pixels. Read a small clipped crop
+  // at 1:1 resolution (also at image edges, without sampling outside the image).
+  const readPoint = (event: MouseEvent) => {
+    if (!picking || !currentImage) return undefined;
     const rect = currentImage.getBoundingClientRect();
     if (!rect.width || !rect.height) return undefined;
-    const x = ((event.clientX - rect.left) / rect.width) * pixels.width;
-    const y = ((event.clientY - rect.top) / rect.height) * pixels.height;
-    if (x < 0 || y < 0 || x >= pixels.width || y >= pixels.height) return undefined;
-    return { x: Math.floor(x), y: Math.floor(y) };
-  };
-  const drawLoupe = (x: number, y: number) => {
-    const context = loupeCanvas.getContext("2d");
-    if (!context || !pixels) return;
+    const width = currentImage.naturalWidth, height = currentImage.naturalHeight;
+    const x = Math.floor((event.clientX - rect.left) / rect.width * width);
+    const y = Math.floor((event.clientY - rect.top) / rect.height * height);
+    if (x < 0 || y < 0 || x >= width || y >= height) return undefined;
     const half = Math.floor(LOUPE_PIXELS / 2);
-    for (let dy = -half; dy <= half; dy += 1) {
-      for (let dx = -half; dx <= half; dx += 1) {
-        const px = x + dx;
-        const py = y + dy;
-        const inside = px >= 0 && py >= 0 && px < pixels.width && py < pixels.height;
-        const offset = (py * pixels.width + px) * 4;
-        context.fillStyle = inside ? `rgb(${pixels.data[offset]},${pixels.data[offset + 1]},${pixels.data[offset + 2]})` : "#ffffff";
-        context.fillRect((dx + half) * LOUPE_SCALE, (dy + half) * LOUPE_SCALE, LOUPE_SCALE, LOUPE_SCALE);
-      }
+    const left = Math.max(0, x - half), top = Math.max(0, y - half);
+    const w = Math.min(width, x + half + 1) - left, h = Math.min(height, y + half + 1) - top;
+    if (!cropCanvas) {
+      cropCanvas = make("canvas");
+      cropCanvas.width = cropCanvas.height = LOUPE_PIXELS;
     }
+    const context = cropCanvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return undefined;
+    try {
+      context.clearRect(0, 0, w, h);
+      context.drawImage(currentImage, left, top, w, h, 0, 0, w, h);
+      const pixels = context.getImageData(0, 0, w, h);
+      return { hex: sampleColor(pixels, x - left, y - top, 1), w, h, dx: half - x + left, dy: half - y + top };
+    } catch { return undefined; }
+  };
+  const drawLoupe = (point: NonNullable<ReturnType<typeof readPoint>>) => {
+    const context = loupeCanvas.getContext("2d");
+    if (!context || !cropCanvas) return;
+    const half = Math.floor(LOUPE_PIXELS / 2);
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, loupeCanvas.width, loupeCanvas.height);
+    context.imageSmoothingEnabled = false;
+    context.drawImage(cropCanvas, 0, 0, point.w, point.h, point.dx * LOUPE_SCALE, point.dy * LOUPE_SCALE,
+      point.w * LOUPE_SCALE, point.h * LOUPE_SCALE);
     context.strokeStyle = "#ffffff";
     context.lineWidth = 2;
     context.strokeRect((half - 1) * LOUPE_SCALE, (half - 1) * LOUPE_SCALE, LOUPE_SCALE * 3, LOUPE_SCALE * 3);
@@ -208,10 +224,10 @@ export function mountColorPanel(options: {
   };
   const onMove = (event: MouseEvent) => {
     if (!picking) return;
-    const point = pointOf(event);
-    if (!point || !pixels) { loupe.hidden = true; return; }
-    drawLoupe(point.x, point.y);
-    loupeLabel.textContent = sampleColor(pixels, point.x, point.y, 1) ?? "";
+    const point = readPoint(event);
+    if (!point) { loupe.hidden = true; return; }
+    drawLoupe(point);
+    loupeLabel.textContent = point.hex ?? "";
     const box = preview.getBoundingClientRect();
     const size = LOUPE_PIXELS * LOUPE_SCALE;
     const left = event.clientX - box.left + preview.scrollLeft + 18;
@@ -221,33 +237,30 @@ export function mountColorPanel(options: {
     loupe.hidden = false;
   };
   const onClick = (event: MouseEvent) => {
-    if (!picking || !pixels) return;
-    const point = pointOf(event);
-    if (!point) return;
-    event.preventDefault();
-    const hex = sampleColor(pixels, point.x, point.y, 1);
+    const hex = readPoint(event)?.hex;
     if (!hex) return;
+    event.preventDefault();
     picked = [hex, ...picked.filter((value) => value !== hex)].slice(0, MAX_PICKED);
     renderPicked();
     void copy([hex], "颜色");
   };
   preview.addEventListener("mousemove", onMove);
-  preview.addEventListener("mouseleave", () => { loupe.hidden = true; });
+  const hideLoupe = () => { loupe.hidden = true; };
+  preview.addEventListener("mouseleave", hideLoupe);
   preview.addEventListener("click", onClick);
   pickToggle.addEventListener("click", () => setPicking(!picking));
 
-  const renderImage = () => {
+  const renderImage = (palette?: ImagePalette, hint = "图片加载后显示。") => {
     imageGroup.row.replaceChildren();
     minor.replaceChildren();
     imageColors = [];
-    if (!pixels) {
-      imageGroup.row.append(make("span", "color-empty", currentImage ? "无法读取图片像素。" : "图片加载后显示。"));
+    if (!palette) {
+      imageGroup.row.append(make("span", "color-empty", hint));
       copyImage.hidden = true;
       pickToggle.disabled = true;
       setPicking(false);
       return;
     }
-    const palette = extractImagePalette(pixels);
     imageColors = palette.colors.map((color) => color.hex);
     if (palette.colors.length) {
       for (const color of palette.colors) imageGroup.row.append(swatch(color.hex, `约占彩色区域 ${Math.max(1, Math.round(color.share * 100))}%`));
@@ -263,27 +276,38 @@ export function mountColorPanel(options: {
     copyImage.hidden = imageColors.length === 0;
     pickToggle.disabled = false;
   };
-  const adopt = (image: HTMLImageElement | null) => {
+  const stopImageWork = () => {
+    if (frame !== undefined) win.cancelAnimationFrame(frame);
+    frame = undefined;
+    currentImage?.removeEventListener("load", schedulePalette);
+  };
+  function schedulePalette() {
+    const image = currentImage;
+    if (disposed || !image || !image.naturalWidth || !image.naturalHeight) return;
+    // rAF runs before paint; advancing a second frame gives the image its first paint first.
+    frame = win.requestAnimationFrame(() => {
+      frame = win.requestAnimationFrame(() => {
+        frame = undefined;
+        if (!disposed && currentImage === image) renderImage(imagePalette(document, image), "无法读取图片像素。");
+      });
+    });
+  }
+  const adopt = () => {
+    if (disposed) return;
     // The preview's children are replaced when the exact image arrives; keep the loupe attached.
     if (loupe.parentElement !== preview) preview.append(loupe);
+    const image = preview.querySelector<HTMLImageElement>("img:not(.detail-preview-placeholder)");
     if (image === currentImage) return;
-    currentImage = image ?? undefined;
-    pixels = undefined;
-    if (!image) { renderImage(); return; }
-    const read = () => {
-      if (currentImage !== image) return;
-      pixels = imagePixels(document, image);
-      renderImage();
-    };
-    if (image.complete && image.naturalWidth) read();
-    else {
-      renderImage();
-      image.addEventListener("load", read, { once: true });
-    }
+    stopImageWork();
+    currentImage = image;
+    renderImage();
+    if (image?.complete) schedulePalette();
+    else image?.addEventListener("load", schedulePalette, { once: true });
   };
-  const observer = new MutationObserver(() => adopt(preview.querySelector("img")));
+  const observer = new win.MutationObserver(adopt);
   observer.observe(preview, { childList: true, subtree: true });
-  adopt(preview.querySelector("img"));
+  renderImage();
+  adopt();
   renderPicked();
 
   const renderCode = (report: ReferenceCodeColors) => {
@@ -356,26 +380,45 @@ export function mountColorPanel(options: {
       if (report.canCache && options.onCacheCode) codeNote.append(" ", cacheButton());
     }
   };
+  let codeGeneration = 0;
   async function refreshCode() {
+    if (disposed) return;
+    visibility?.disconnect();
+    const generation = ++codeGeneration;
     codeNote.textContent = "正在读取代码中的颜色…";
     try {
-      renderCode(await options.loadCodeColors());
+      const report = await options.loadCodeColors();
+      if (!disposed && generation === codeGeneration) renderCode(report);
     } catch (error) {
+      if (disposed || generation !== codeGeneration) return;
       codeBody.replaceChildren();
       copyCode.hidden = true;
       codeNote.textContent = `读取代码颜色失败：${error instanceof Error ? error.message : String(error)}`;
     }
   }
   copyCode.hidden = true;
-  void refreshCode();
+  const visibility = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) void refreshCode();
+  }) : undefined;
+  if (visibility) visibility.observe(panel);
+  else void refreshCode();
 
   return {
     panel,
     refreshCode,
     dispose: () => {
+      disposed = true;
       observer.disconnect();
+      visibility?.disconnect();
+      stopImageWork();
+      currentImage = null;
+      cropCanvas = undefined;
+      setPicking(false);
       preview.removeEventListener("mousemove", onMove);
+      preview.removeEventListener("mouseleave", hideLoupe);
       preview.removeEventListener("click", onClick);
+      loupe.remove();
+      panel.remove();
     },
   };
 }

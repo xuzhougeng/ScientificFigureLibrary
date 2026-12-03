@@ -37,6 +37,9 @@ async function fixture() {
     close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new window.Event("close")); },
   });
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  Object.assign(window, { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} });
+  // jsdom does not decode images; simulate the dimensions present after a real image load.
+  Object.defineProperties(window.HTMLImageElement.prototype, { complete: { get: () => true }, naturalWidth: { get: () => 1 }, naturalHeight: { get: () => 1 } });
   const digest = createHash("sha256").update("x").digest();
   Object.defineProperty(window.crypto, "subtle", { value: { digest: async () => Uint8Array.from(digest).buffer } });
   const favorites = [row("saved"), row("later")].map(c => ({ id: c.templateId, ...c }));

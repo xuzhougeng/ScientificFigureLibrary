@@ -86,6 +86,16 @@ export async function startLocalHttp(options: {
   let origin = "";
   let closing = false;
   const htmlPath = options.htmlPath ?? path.resolve(import.meta.dirname, "local-app.html");
+  // Only the two fixed application assets are registered in this per-server cache.
+  const assets = new Map<string, { mtimeMs: number; bytes: Buffer }>();
+  async function readCachedAsset(file: string) {
+    const stat = await fs.stat(file);
+    const cached = assets.get(file);
+    if (cached?.mtimeMs === stat.mtimeMs && cached.bytes.length === stat.size) return cached.bytes;
+    const bytes = await fs.readFile(file);
+    assets.set(file, { mtimeMs: stat.mtimeMs, bytes });
+    return bytes;
+  }
   const http = createServer((request, response) => { void handle(request, response); });
   const authorized = (request: IncomingMessage) => {
     const bearer = request.headers.authorization?.startsWith("Bearer ") ? request.headers.authorization.slice(7) : undefined;
@@ -116,13 +126,13 @@ export async function startLocalHttp(options: {
       }
       const url = new URL(request.url ?? "/", origin);
       if (url.pathname === "/" && request.method === "GET") {
-        const html = await fs.readFile(htmlPath);
+        const html = await readCachedAsset(htmlPath);
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         response.end(html);
         return;
       }
       if (url.pathname === "/favicon.svg" && request.method === "GET") {
-        const icon = await fs.readFile(path.resolve(import.meta.dirname, "../assets/brand/sfl-favicon.svg"));
+        const icon = await readCachedAsset(path.resolve(import.meta.dirname, "../assets/brand/sfl-favicon.svg"));
         response.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8" });
         response.end(icon);
         return;
@@ -133,9 +143,12 @@ export async function startLocalHttp(options: {
         tickets.delete(ticket);
         if (!expires || expires < Date.now()) return json(response, 401, { error: "Open the client again to obtain a new connection" });
         response.setHeader("Set-Cookie", `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`);
-        return json(response, 200, { version: VERSION });
+        return json(response, 200, { version: VERSION, canShutdown: options.allowShutdown !== false });
       }
       if (!authorized(request)) return json(response, 401, { error: "Local client authentication required" });
+      if (request.method === "GET" && url.pathname === "/api/bootstrap") {
+        return json(response, 200, { version: VERSION, canShutdown: options.allowShutdown !== false, ...await service.local.bootstrap() });
+      }
       if (request.method === "GET" && url.pathname === "/api/state") {
         return json(response, 200, { version: VERSION, canShutdown: options.allowShutdown !== false });
       }
@@ -152,7 +165,11 @@ export async function startLocalHttp(options: {
       if (request.method === "GET" && url.pathname === "/api/network-access") return json(response, 200, await inspectNetworkAccess());
       if (request.method === "GET" && url.pathname.startsWith("/api/thumb/")) {
         const sha256 = url.pathname.slice("/api/thumb/".length);
-        return image(response, /^[a-f0-9]{64}$/u.test(sha256) ? service.local.thumbnail(sha256) : undefined);
+        return image(response, /^[a-f0-9]{64}$/u.test(sha256) ? await service.local.thumbnail(sha256) : undefined);
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/api/thumb-lazy/")) {
+        const token = url.pathname.slice("/api/thumb-lazy/".length);
+        return image(response, /^[a-f0-9]{64}$/u.test(token) ? await service.local.lazyThumbnail(token) : undefined);
       }
       if (request.method === "GET" && url.pathname === "/api/library-thumb") {
         return image(response, await service.local.libraryThumbnail({

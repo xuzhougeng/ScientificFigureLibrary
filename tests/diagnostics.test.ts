@@ -221,3 +221,17 @@ test("diagnostic sessions isolate bundle access and degrade without breaking eve
   assert.equal(degraded.degraded, true);
   assert.equal(degraded.snapshotEvents().length, 1);
 });
+
+test("diagnostics reconciles the retained-byte budget without listing the directory for each event", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-prune-budget-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "old.jsonl"), "x".repeat(9_000));
+  const diagnostics = new DiagnosticsManager({ directory, maxFileBytes: 5_000, maxTotalBytes: 10_000 });
+  const readdir = t.mock.method(fs, "readdir");
+  for (let i = 0; i < 15; i++) await diagnostics.record({ event: "search.completed" });
+  assert.ok(readdir.mock.callCount() < 5);
+  await assert.rejects(fs.lstat(path.join(directory, "old.jsonl")), { code: "ENOENT" });
+  const names = await fs.readdir(directory);
+  const bytes = await Promise.all(names.map(async name => (await fs.stat(path.join(directory, name))).size));
+  assert.ok(bytes.reduce((sum, size) => sum + size, 0) <= 10_000);
+});

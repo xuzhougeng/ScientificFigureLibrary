@@ -169,15 +169,18 @@ Windows / Linux 本地网页把它们渲染为「研究领域」「图型」「�
 
 该接口只读取已在本机的文件，不触发下载；下载仍通过「下载代码」走既有的参考包缓存流程。
 
-### 卡片缩略图
+### 首屏、卡片缩略图与详情加载
 
-Windows / Linux 本地网页的图库卡片、收藏打开结果和「我的图库」使用宽度不超过 480 px 的缩略图，以 `<img loading="lazy">` 从同源 URL 加载，不再把原图以 base64 内嵌在列表 JSON 中：
+Windows / Linux 网页建立本机会话后，并行请求 `GET /api/bootstrap`（来源、目录绑定、标签和收藏）和 `/api/gallery`。候选列表就绪即可显示，不必等待设置页的网络配置和缓存统计。无活动缓存任务时停止定时轮询。
 
-- 图库与收藏：`/api/gallery`、`/api/gallery-page` 和收藏 `open` 传入 `thumbnailDelivery: "url"` 时，`_meta.candidatePreviews[candidateId].previewUrl` 为 `/api/thumb/<sha256>`，其中 SHA-256 是缩略图字节本身的哈希。只有本服务会话生成过的缩略图可取，服务重启后需重新检索。
-- 我的图库：`/api/library` 条目附带 `revisionId`、`contentDigest` 和 `previewAvailable`；卡片直接请求 `/api/library-thumb?templateId=…&revisionId=…&contentDigest=…`，由精确内容摘要定位主预览图，不再为每张卡片调用 `review_open` 和 `asset`。
-- 两个端点都需要本地会话认证（Cookie 或 Bearer），成功响应使用 `Cache-Control: private, max-age=31536000, immutable`，翻页和重新打开页面时由浏览器缓存复用；错误响应保持 `no-store`。缩略图在全局 Library 的 `indexes/transport-images/v1/` 下按源图哈希缓存，可删除重建。
-- 缩略图只用于浏览。详情中的精确预览、复制图片和「保存到项目」确认仍使用精确预览返回的图片字节及其 `transportSha256`。
-- 未传 `thumbnailDelivery: "url"` 的调用方（macOS 原生客户端）和 MCP 工具/App 继续使用内嵌 Data URL，契约不变。
+图库卡片使用宽度不超过 480 px 的缩略图，由 `<img loading="lazy">` 从同源 URL 加载：
+
+- 网页在图库、翻页和收藏 `open` 请求中指定 `thumbnailDelivery: "lazy"`。响应中的 `_meta.candidatePreviews[candidateId].previewUrl` 为 `/api/thumb-lazy/<token>`，仅在当前服务会话中有效。页面先收到卡片元数据；浏览器实际请求某张图片时，服务才读取、校验并生成其缩略图。这个 token 不是图片哈希，也不能用于精确预览确认。
+- 兼容模式 `thumbnailDelivery: "url"` 仍在返回列表前准备缩略图，URL 为 `/api/thumb/<sha256>`，其中 SHA-256 对应实际传输的图片字节。
+- 「我的图库」的卡片使用 `/api/library-thumb?templateId=…&revisionId=…&contentDigest=…`，由精确内容摘要定位主预览图。
+- 以上图片端点均需要本地会话认证（Cookie 或 Bearer）。成功响应可由浏览器私有缓存复用，错误响应使用 `no-store`。生成的缩略图可在全局 Library 的 `indexes/transport-images/v1/` 下重建。
+- 打开详情时先显示卡片缩略图占位。网页向 `POST /api/preview` 指定 `delivery: "url"`，另行获取 `/api/thumb/<transportSha256>` 的二进制图片，而非解码 JSON 内的 base64。响应 MIME 类型和字节 SHA-256 均匹配、且精确图片实际加载后，才启用复制图片与保存确认；关闭详情时释放 Blob URL。缩略图不能代替这一步。
+- macOS 和旧调用方可继续使用默认内嵌图片；MCP 工具和 App 的图片、challenge 与 receipt 契约不变。
 
 ## 客户端更新
 

@@ -137,6 +137,26 @@ test("reference status checks the result set once, independent of candidate coun
     await publish(writer, `latency-${index}`, candidate(index), `latency-${index}`);
   }
 
+  const lazyOptions = { providerIds: [LOCAL_LIBRARY_PROVIDER_ID], limit: 12, thumbnailDelivery: "lazy" };
+  const previewFiles = new Set((await writer.listPublishedEntries()).map(({ content }) => {
+    const asset = content.assets.find(item => item.logicalPath === content.primaryPreview)!;
+    return path.resolve(writer.root, "store", "templates", content.templateId, "revisions", content.revisionId, asset.file);
+  }));
+  const reads = t.mock.method(fs, "readFile");
+  const sourceReads = () => reads.mock.calls.filter(({ arguments: [file] }) => typeof file === "string" && previewFiles.has(path.resolve(file)));
+  try {
+    const listing = await service.local.gallery(lazyOptions);
+    assert.equal(sourceReads().length, 0, "a cold lazy page must not read the Published images");
+    await service.local.gallery(lazyOptions);
+    assert.equal(sourceReads().length, 0, "a warm lazy page must not read them either");
+    const [first] = Object.values(record(record(listing._meta).candidatePreviews));
+    const url = String(record(first).previewUrl);
+    assert.match(url, /^\/api\/thumb-lazy\/[a-f0-9]{64}$/u);
+    const thumb = await service.local.lazyThumbnail(url.slice("/api/thumb-lazy/".length));
+    assert.ok(thumb?.bytes.byteLength);
+    assert.equal(new Set(sourceReads().map(call => call.arguments[0])).size, 1, "requesting one card reads its source, not its neighbors");
+  } finally { reads.mock.restore(); }
+
   const gallery = data(await service.local.gallery({ providerIds: [LOCAL_LIBRARY_PROVIDER_ID], limit: 12 }));
   const ids = (gallery.candidates as unknown[]).map((item) => String(record(item).candidateId));
   assert.equal(ids.length, 8);

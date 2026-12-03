@@ -14,6 +14,7 @@ const GROUP_LABEL = new Map<string, string>(PLOT_FAMILY_GROUPS.map((group) => [g
 const DOMAIN_LABEL = new Map<string, string>(DOMAINS.map((domain) => [domain.id, domain.label]));
 /** Catch-all groups are listed last: they say what an entry is not. */
 const TRAILING = new Set(["other", "unclassified", "general"]);
+const THEME_IDS = new Set<string>(PLOT_FAMILY_GROUPS.filter(group => group.kind === "theme").map(group => group.id));
 
 export function facetLabel(axis: FacetAxis, value: string) {
   return (axis === "domain" ? DOMAIN_LABEL : GROUP_LABEL).get(value) ?? value;
@@ -64,11 +65,10 @@ export function renderFacets(options: {
   const { document, container, result } = options;
   const active = appliedFilter(result);
   const groups = ordered((result.facets?.familyGroup ?? []).filter((item) => isPlotFamilyGroup(item.value)));
-  const themeIds = new Set<string>(PLOT_FAMILY_GROUPS.filter((group) => group.kind === "theme").map((group) => group.id));
   const rows: Array<{ title: string; axis: FacetAxis; values: Array<{ value: string; count: number }> }> = [
     { title: "研究领域", axis: "domain", values: ordered((result.facets?.domain ?? []).filter((item) => isDomainId(item.value))) },
-    { title: "图型", axis: "familyGroup", values: groups.filter((item) => !themeIds.has(item.value)) },
-    { title: "分析主题", axis: "familyGroup", values: groups.filter((item) => themeIds.has(item.value)) },
+    { title: "图型", axis: "familyGroup", values: groups.filter((item) => !THEME_IDS.has(item.value)) },
+    { title: "分析主题", axis: "familyGroup", values: groups.filter((item) => THEME_IDS.has(item.value)) },
   ];
   container.replaceChildren();
   for (const row of rows) {

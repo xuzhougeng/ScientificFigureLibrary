@@ -28,3 +28,26 @@ test("cache task panel restores running progress, preserves collapse and shows f
   panel.querySelector("button")!.click();
   assert.equal(panel.hidden, true);
 });
+
+test("idle task list does not poll; starting a task resumes polling and hiding the tab pauses it", async t => {
+  const bundle = await build({ entryPoints: ["app/local/cache-tasks.ts"], bundle: true, write: false, format: "iife", globalName: "cacheTasks" });
+  const dom = new JSDOM("<!doctype html><body></body>", { runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  const w = dom.window, context = dom.getInternalVMContext(); let calls = 0, active = false, timers = 0, cancelled = 0;
+  w.setTimeout = () => ++timers;
+  w.clearTimeout = id => { if (id) cancelled = id; };
+  w.fetch = async () => { calls++; return Response.json({ tasks: active ? [{ id: "t", providerId: "fixture", state: "running", total: 1, processed: 0, mode: "images", failures: [] }] : [] }); };
+  runInContext(bundle.outputFiles![0]!.text, context);
+  runInContext("cacheTasks.watchCacheTasks()", context);
+  // Explicit refresh shares the in-flight initial request.
+  await runInContext("cacheTasks.refreshCacheTasks()", context);
+  assert.equal(calls, 1); assert.equal(timers, 0);
+  active = true; await runInContext("cacheTasks.refreshCacheTasks(true)", context);
+  assert.equal(timers, 1);
+  Object.defineProperty(w.document, "hidden", { value: true, configurable: true });
+  w.document.dispatchEvent(new w.Event("visibilitychange")); assert.equal(cancelled, 1);
+  active = false; Object.defineProperty(w.document, "hidden", { value: false });
+  w.document.dispatchEvent(new w.Event("visibilitychange"));
+  await runInContext("cacheTasks.refreshCacheTasks()", context);
+  assert.equal(calls, 3); assert.equal(timers, 1);
+});

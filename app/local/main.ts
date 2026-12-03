@@ -5,7 +5,8 @@ import { BrowsingSession } from "../browsing-session.ts";
 import { MAX_REFERENCE_BATCH } from "../../src/local/contracts.ts";
 import { parseSearchResult, type Candidate, type SearchResult } from "../search-result.ts";
 import { renderMarkdown } from "../markdown.ts";
-import { api, call, details, imageData, imageHash, record, records, requireResult, upload } from "./api.ts";
+import { api, call, details, fetchExactImage, inlineExactImage, LocalHttpError, record, records, requireResult, upload } from "./api.ts";
+import type { CustomTagSnapshot } from "../../src/local/custom-tags.ts";
 import { mountImportFiles, syncSavedDirectory } from "./form-defaults.ts";
 import { formatUserNetworkError } from "../../src/process-log.ts";
 import { cacheReferences, planReferenceCopy, referenceStatuses, referenceStatusFacts, referenceStatusIcons, writeReferencePrompts } from "./reference-cache.ts";
@@ -41,6 +42,13 @@ let galleryReturn: { result: SearchResult; scroll: number; focus?: HTMLElement }
 el("discover-page").addEventListener("focusin", event => {
   if (event.target instanceof HTMLElement) lastGalleryFocus = event.target;
 });
+let favoriteIndex = new Map<string, Record<string, unknown>>();
+let favoriteRevision = 0;
+let cardsById = new Map<string, HTMLElement>();
+let badgeRequest = 0, libraryRequest = 0;
+let sourceRows: Array<Record<string, unknown>> = [];
+let bootstrapPromise: Promise<void> | undefined;
+let bootstrapped = false;
 const failedPrefetchIds = new Set<string>();
 const browsing = new BrowsingSession(MAX_REFERENCE_BATCH);
 let galleryRequest = 0;
@@ -62,7 +70,7 @@ let noticeTimer = 0;
 const tagUI = createCustomTagUI(document, api, async () => {
   notify("自定义标签已保存。");
   try {
-    if (page === "library") await loadLibrary();
+    if (page === "library") await loadLibrary(false);
     else if (page === "discover" && el<HTMLSelectElement>("search-custom-tag").value) await search();
   } catch (error) { notify(`标签已保存，但刷新失败：${String(error)}`, true); }
 });
@@ -131,6 +139,8 @@ async function showPage(next: string) {
   const previous = page;
   if (next !== page) {
     favoriteOpenRequest++;
+    libraryRequest++;
+    if (page === "discover") { galleryRequest++; el("cards").setAttribute("aria-busy", "false"); }
     if (page === "discover" && next === "favorites" && browsing.current) {
       galleryReturn = { result: browsing.current, scroll: window.scrollY, focus: lastGalleryFocus };
     } else if (next !== "discover") galleryReturn = undefined;
@@ -149,19 +159,28 @@ async function showPage(next: string) {
       window.scrollTo(0, saved.scroll);
     }
   }
-  if (page === "library") await loadLibrary();
-  if (page === "favorites" || page === "discover") await loadFavorites();
-  if (page === "settings" || page === "galleries" || page === "discover") await loadStatus();
-  if (page === "discover" && !browsing.current) await search();
-  if (page === "integrations") await loadIntegrations();
+  if (next === "discover") {
+    await Promise.all([loadBootstrap(), !browsing.current ? search() : undefined]);
+    return;
+  }
+  const hydrated = bootstrapped;
+  await loadBootstrap();
+  if (page !== next) return;
+  if (next === "library") await loadLibrary(hydrated);
+  if (next === "favorites" && hydrated) await loadFavorites();
+  if (next === "settings" || next === "galleries") await loadStatus();
+  if (next === "integrations") await loadIntegrations();
 }
-function favoriteFor(candidate: Candidate) {
-  return favorites.find(item => canonicalJson(item.exactSelector) === canonicalJson(candidate.exactSelector));
+function setFavorites(response: unknown) {
+  favorites = records(record(response).items);
+  favoriteIndex = new Map(favorites.map(item => [canonicalJson(item.exactSelector), item]));
+  favoriteRevision++;
+  refreshFavoriteButtons();
+  if (page === "favorites") renderFavorites();
 }
 function refreshFavoriteButtons() {
-  const selectors = new Set(favorites.map(item => canonicalJson(item.exactSelector)));
   document.querySelectorAll<HTMLButtonElement>("button[data-favorite-selector]").forEach(control => {
-    const active = selectors.has(control.dataset.favoriteSelector!);
+    const active = favoriteIndex.has(control.dataset.favoriteSelector!);
     control.textContent = active ? "★" : "☆";
     control.setAttribute("aria-pressed", String(active));
     control.setAttribute("aria-label", active ? "取消收藏" : "收藏模板");
@@ -172,23 +191,24 @@ function refreshFavoriteButtons() {
   });
 }
 async function loadFavorites() {
-  favorites = records(record(await api("favorites")).items);
-  refreshFavoriteButtons();
-  renderFavorites();
+  const revision = ++favoriteRevision;
+  const response = await api("favorites");
+  if (revision === favoriteRevision) setFavorites(response);
 }
 function favoriteButton(candidate: Candidate, resultSetId: string) {
+  const key = canonicalJson(candidate.exactSelector);
   const control = action("☆", async () => {
-    const existing = favoriteFor(candidate);
+    await loadBootstrap();
+    const existing = favoriteIndex.get(key);
     const response = await api("favorites", existing
       ? { action: "remove", id: existing.id }
       : { action: "add", resultSetId, candidateId: candidate.candidateId });
-    favorites = records(record(response).items);
-    refreshFavoriteButtons(); renderFavorites();
+    setFavorites(response);
   }, true);
   control.classList.add("favorite-toggle");
-  control.dataset.favoriteSelector = canonicalJson(candidate.exactSelector);
+  control.dataset.favoriteSelector = key;
   control.addEventListener("click", event => event.stopPropagation());
-  const active = Boolean(favoriteFor(candidate));
+  const active = favoriteIndex.has(key);
   control.textContent = active ? "★" : "☆";
   control.setAttribute("aria-pressed", String(active));
   control.setAttribute("aria-label", active ? "取消收藏" : "收藏模板");
@@ -212,7 +232,7 @@ function renderFavorites() {
       const request = ++favoriteOpenRequest;
       const current = () => request === favoriteOpenRequest && page === "favorites" && open.isConnected;
       try {
-        const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "url" });
+        const response = await api("favorites", { action: "open", id: item.id, thumbnailDelivery: "lazy" });
         if (!current()) return;
         const result = readSearchPage(response);
         const candidate = result.candidates[0];
@@ -231,8 +251,7 @@ function renderFavorites() {
     open.dataset.openFavorite = String(item.id);
     controls.append(open);
     controls.append(action("取消收藏", async () => {
-      await api("favorites", { action: "remove", id: item.id });
-      await loadFavorites();
+      setFavorites(await api("favorites", { action: "remove", id: item.id }));
     }, true));
     card.append(controls); list.append(card);
   }
@@ -244,11 +263,13 @@ function refreshSelection() {
   el("selection-count").textContent = `已选择 ${browsing.selection.size} 张参考`;
 }
 async function refreshReferenceCards(current: SearchResult) {
-  const states = await referenceStatuses(current.resultSetId, current.candidates);
-  if (browsing.current !== current) return;
+  const id = ++badgeRequest;
+  const states = await referenceStatuses(current.resultSetId, current.candidates, true);
+  if (id !== badgeRequest || browsing.current !== current) return;
+  const byId = new Map(states.map(state => [state.candidateId, state]));
   for (const candidate of current.candidates) {
-    const card = [...el("cards").children].find((item) => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
-    const state = states.find((item) => item.candidateId === candidate.candidateId);
+    const card = cardsById.get(candidate.candidateId);
+    const state = byId.get(candidate.candidateId);
     if (!card || !state) continue;
     card.querySelector(".reference-card-state")?.remove();
     const area = node("div", undefined, "reference-card-state");
@@ -298,7 +319,7 @@ async function copyOrCacheReferences(candidates: Candidate[], resultSetId = brow
 function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTMLButtonElement, onClosed?: () => void) {
   const view = openCandidateDetail({ document, candidate, opener, serverToolsAvailable: true, updateModelContextAvailable: false, purpose: "save", onClosed,
     onOpenLink: async (url) => safeLink(url),
-    onRequestExactPreview: view => void exactPreview(parsed.resultSetId, candidate, view, refreshDetailState).catch(error => {
+    onRequestExactPreview: view => void exactPreview(candidate, parsed.resultSetId, view, copyImage, refreshDetailState).catch(error => {
       if (view.dialog.open) view.status.textContent = `无法加载精确图片：${formatUserNetworkError(error)}`;
     }),
     onRequestAgentReview: () => {},
@@ -313,7 +334,7 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
       await openReferenceCache([candidate], parsed.resultSetId, () => { refreshDetailState(); done(); });
     }),
   });
-  view.dialog.addEventListener("close", () => colors.dispose(), { once: true });
+  view.dialog.addEventListener("close", () => { colors.dispose(); tagUI.prune(); }, { once: true });
   const actions = view.dialog.querySelector(".detail-toolbar-actions")!;
   const cache = action("下载代码", async () => { await openReferenceCache([candidate], parsed.resultSetId, refreshDetailState); }, true);
   setButtonContent(cache, "download", "下载代码", { iconOnly: true });
@@ -333,8 +354,8 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
   setButtonContent(copy, "copy", "复制提示词", { iconOnly: true });
   const copyImage = action("复制图片", async () => {
     try {
-      const image = view.preview.querySelector("img");
-      if (!image?.complete || !image.naturalWidth || !image.src.startsWith("data:")) throw new Error("请等待精确图片加载完成后再复制。");
+      const image = view.preview.querySelector<HTMLImageElement>("img[data-exact-preview]");
+      if (!image?.complete || !image.naturalWidth || !image.naturalHeight || copyImage.dataset.ready !== "true") throw new Error("请等待精确图片加载完成后再复制。");
       const canvas = document.createElement("canvas");
       canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
       const context = canvas.getContext("2d");
@@ -345,6 +366,7 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
       view.status.textContent = "已复制图片，可直接粘贴到其他应用。";
     } catch (error) { view.status.textContent = error instanceof Error ? error.message : String(error); }
   }, true);
+  copyImage.disabled = true;
   setButtonContent(copyImage, "image", "复制图片", { iconOnly: true });
   const light = node("span", undefined, "reference-detail-status");
   light.setAttribute("aria-live", "polite");
@@ -356,17 +378,19 @@ function openLocalDetail(parsed: SearchResult, candidate: Candidate, opener: HTM
     control.dataset.tooltip = control.getAttribute("aria-label") ?? control.title;
     control.removeAttribute("title");
   }
+  let detailStatusRequest = 0;
   function refreshDetailState() {
+    const id = ++detailStatusRequest;
     void (async () => {
       try {
-        const state = (await referenceStatuses(parsed.resultSetId, [candidate]))[0];
-        if (state && view.dialog.open) {
+        const state = (await referenceStatuses(parsed.resultSetId, [candidate], true))[0];
+        if (state && view.dialog.open && id === detailStatusRequest) {
           light.replaceChildren(referenceStatusIcons(state, candidate));
           if ((state.pack || state.archive === "cached") && view.status.textContent === "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。") {
             view.status.textContent = "图片与参考包已在本地，可复制提示词交给 AI，或将参考保存到项目。";
           }
         }
-      } catch { if (view.dialog.open) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
+      } catch { if (view.dialog.open && id === detailStatusRequest) { light.textContent = "?"; light.title = "本地状态暂时无法读取"; } }
     })();
   }
   refreshDetailState();
@@ -381,7 +405,7 @@ function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: H
   mountDetailNavigation(view.dialog, parsed.candidates.indexOf(candidate), parsed.candidates.length, index => {
     if (page !== "discover" || !browsing.isShowing(parsed)) return;
     const next = parsed.candidates[index];
-    const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === next?.candidateId);
+    const card = next && cardsById.get(next.candidateId);
     const nextOpener = card?.querySelector<HTMLButtonElement>(".preview-button");
     if (!next || !nextOpener) return;
     // Retire the old DOM and its candidate-bound callbacks first. The target
@@ -396,21 +420,23 @@ function openGalleryDetail(parsed: SearchResult, candidate: Candidate, opener: H
 }
 function display(parsed: SearchResult) {
   browsing.show(parsed);
-  renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: browsing.selection,
+  cardsById = renderCandidateCards({ document, cards: el("cards"), empty: el("empty"), result: parsed, selectionPurpose: "复制绘图提示词", showDetailAction: false, showSelectionControl: false, selectedIds: browsing.selection,
+    allowSelect: () => {
+      if (browsing.selection.size < MAX_REFERENCE_BATCH) return true;
+      notify(`一次最多选择 ${MAX_REFERENCE_BATCH} 张参考。`, true); return false;
+    },
     onToggleSelect: (candidate, checked) => {
-      if (browsing.setSelected(candidate, checked) === "limit") {
-        notify(`一次最多选择 ${MAX_REFERENCE_BATCH} 张参考。`, true);
-        display(parsed);
-      }
+      browsing.setSelected(candidate, checked);
       refreshSelection();
     },
     onDetail: (candidate, _elements, opener) => openGalleryDetail(parsed, candidate, opener),
   });
   for (const candidate of parsed.candidates) {
-    const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
+    const card = cardsById.get(candidate.candidateId);
     card?.querySelector(".topline > div")?.append(favoriteButton(candidate, parsed.resultSetId));
     const facets = cardFacetChips({ document, candidate, onPick: (filter) => applyFacetFilter({ ...facetFilter, ...filter }) });
     if (facets.childElementCount) card?.querySelector(".content")?.append(facets);
+    card?.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
   }
   facetFilter = appliedFilter(parsed);
   renderFacets({ document, container: el("facets"), result: parsed, onChange: applyFacetFilter });
@@ -440,10 +466,7 @@ function display(parsed: SearchResult) {
   });
   el("gallery-loading").hidden = true;
   refreshSelection();
-  for (const candidate of parsed.candidates) {
-    const card = [...el("cards").children].find(item => (item as HTMLElement).dataset.candidateId === candidate.candidateId);
-    card?.append(tagUI.widget(candidate, { resultSetId: parsed.resultSetId, candidateId: candidate.candidateId }, candidate.title));
-  }
+  tagUI.prune();
   if (parsed.candidates.length) void run(() => refreshReferenceCards(parsed));
 }
 function readSearchPage(value: CallToolResult) {
@@ -456,7 +479,7 @@ function displayResult(value: CallToolResult) { display(readSearchPage(value)); 
 function galleryArgs() {
   const provider = el<HTMLSelectElement>("search-provider").value;
   const customTag = el<HTMLSelectElement>("search-custom-tag").value;
-  return { limit: 12, thumbnailDelivery: "url", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
+  return { limit: 12, thumbnailDelivery: "lazy", ...(provider ? { providerIds: [provider] } : {}), ...(customTag ? { customTag } : {}), ...facetFilter };
 }
 function refreshFilterControls() {
   const query = input("search-query").value.trim();
@@ -508,47 +531,65 @@ async function search() {
     }
   }
 }
-async function exactPreview(resultSetId: string, candidate: Candidate, view: DetailViewElements, onLoaded?: () => void) {
-  // Each opening owns a fresh dialog, even when the user reopens the same figure.
-  // A late receipt belongs to the dismissed view, not to its replacement.
-  async function callWhileOpen(endpoint: "preview" | "confirm", body: unknown) {
-    if (!view.dialog.open) return;
-    try {
-      const response = await api(endpoint, body);
-      if (view.dialog.open) return requireResult(response);
-    } catch (error) { if (view.dialog.open) throw error; }
-  }
-  view.confirmButton.disabled = true;
-  view.confirmButton.onclick = null;
-  const preview = await callWhileOpen("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector });
-  if (!preview) return;
-  const image = imageData(preview);
-  const sha256 = await imageHash(image.data);
+const previewRequests = new WeakMap<HTMLDialogElement, AbortController>();
+async function exactPreview(candidate: Candidate, resultSetId: string, view: DetailViewElements, copy: HTMLButtonElement, onLoaded: () => void) {
   if (!view.dialog.open) return;
-  if (sha256 !== details(preview).transportSha256) throw new Error("精确图片传输校验失败");
-  let loaded = false;
-  mountExactPreviewImage({ document, elements: view, dataUrl: image.url, alt: candidate.title,
-    onLoaded: () => {
-      if (!view.dialog.open) { view.confirmButton.disabled = true; return; }
-      loaded = true;
-      setButtonContent(view.confirmButton, "save", "保存到项目", { iconOnly: true });
-      view.confirmButton.removeAttribute("title");
-      view.status.textContent = "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。";
-      onLoaded?.();
-    },
-    onError: () => { loaded = false; view.confirmButton.disabled = true; view.status.textContent = "图片加载失败，无法确认。"; },
-  });
-  view.confirmButton.onclick = () => void run(async () => {
-    if (!loaded) throw new Error("请先等待精确图片加载完成");
-    const confirmed = await callWhileOpen("confirm", { previewChallenge: details(preview).previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" });
-    if (!confirmed || !view.dialog.open) return;
-    pendingMaterialize = { candidate, receipt: String(details(confirmed).previewReceipt), resultSetId };
-    view.dialog.close();
-    const localOnly = candidate.exactSelector.kind === "local-published.v1";
-    input("allow-network").disabled = localOnly;
-    input("allow-network").closest("label")!.hidden = localOnly;
-    openLockedModal(dialog("materialize-dialog"));
-  }, view.confirmButton);
+  previewRequests.get(view.dialog)?.abort();
+  const controller = new AbortController();
+  previewRequests.set(view.dialog, controller);
+  const active = () => view.dialog.open && !controller.signal.aborted;
+  let url: string | undefined;
+  const dispose = () => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); url = undefined; };
+  controller.signal.addEventListener("abort", dispose, { once: true });
+  view.dialog.addEventListener("close", () => controller.abort(), { once: true });
+  const disable = () => {
+    copy.disabled = true; copy.dataset.ready = "false";
+    view.confirmButton.disabled = true; view.confirmButton.onclick = null;
+  };
+  disable();
+  try {
+    const response = requireResult(await api("preview", { resultSetId, providerId: candidate.providerId, exactSelector: candidate.exactSelector, delivery: "url" }, controller.signal));
+    const preview = details(response);
+    if (!active()) return;
+    if (typeof preview.previewChallenge !== "string" || !preview.previewChallenge) throw new Error("精确预览缺少确认凭据");
+    // Only legacy responses without a URL can use inline bytes. Never fall back on failed verification.
+    const transport = preview.previewUrl === undefined ? await inlineExactImage(response) : await fetchExactImage(preview, controller.signal);
+    if (!active()) return;
+    const { sha256 } = transport;
+    url = "blob" in transport ? URL.createObjectURL(transport.blob) : transport.url;
+    const image = mountExactPreviewImage({ document, elements: view, dataUrl: url, alt: candidate.title,
+      onLoaded: () => {
+        if (!active() || !image.complete || !image.naturalWidth || !image.naturalHeight || image.parentNode !== view.preview) { disable(); return; }
+        copy.disabled = false; copy.dataset.ready = "true";
+        view.confirmButton.disabled = false;
+        view.status.textContent = "图片可复制或保存到项目。参考包已缓存时可直接复制提示词。";
+        onLoaded();
+        view.confirmButton.onclick = () => void run(async () => {
+          if (!active() || !url || image.parentNode !== view.preview || copy.dataset.ready !== "true") return;
+          view.confirmButton.disabled = true;
+          try {
+            const confirmed = requireResult(await api("confirm", { previewChallenge: preview.previewChallenge, displayedImageSha256: sha256, imageLoaded: true, confirmedBy: "user" }));
+            if (!active()) return;
+            pendingMaterialize = { candidate, receipt: String(details(confirmed).previewReceipt), resultSetId };
+            view.dialog.close();
+            const localOnly = candidate.exactSelector.kind === "local-published.v1";
+            input("allow-network").disabled = localOnly;
+            input("allow-network").closest("label")!.hidden = localOnly;
+            openLockedModal(dialog("materialize-dialog"));
+          } finally { if (active() && url) view.confirmButton.disabled = false; }
+        });
+      },
+      onError: () => { disable(); dispose(); view.status.textContent = "图片加载失败，无法确认。"; },
+    });
+  } catch (error) {
+    dispose();
+    if (active()) {
+      disable();
+      view.preview.classList.remove("detail-preview-pending");
+      view.preview.querySelector("p")?.remove();
+      view.status.textContent = `无法加载精确图片：${formatUserNetworkError(error)}`;
+    }
+  }
 }
 function planLine(label: string, value: unknown) {
   if (value === undefined || value === null || value === "") return;
@@ -595,35 +636,72 @@ function reviewPlan(
   openLockedModal(dialog("plan-dialog"));
   button("plan-cancel").focus();
 }
+let clientVersion = "";
+interface Bootstrap { version: string; canShutdown: boolean; status: CallToolResult; sources: CallToolResult; customTags: CustomTagSnapshot; favorites: { items: unknown[] } }
+async function bootstrapSnapshot(): Promise<Bootstrap> {
+  let snapshot: Partial<Bootstrap> = {};
+  try { snapshot = await api<Partial<Bootstrap>>("bootstrap"); }
+  catch (error) { if (!(error instanceof LocalHttpError && error.status === 404)) throw error; }
+  // Older local adapters may implement only part of bootstrap. Fetch only missing sections;
+  // authorization failures and failed service results must not trigger retries through another route.
+  const [state, status, sources, customTags, favorites] = await Promise.all([
+    snapshot.version === undefined || snapshot.canShutdown === undefined ? api<Pick<Bootstrap, "version" | "canShutdown">>("state") : undefined,
+    snapshot.status ?? call("figure_library_source_status"), snapshot.sources ?? call("figure_library_list_provider_sources"),
+    snapshot.customTags ?? api<CustomTagSnapshot>("custom-tags"), snapshot.favorites ?? api<Bootstrap["favorites"]>("favorites"),
+  ]);
+  return { version: snapshot.version ?? state?.version ?? "", canShutdown: snapshot.canShutdown ?? state?.canShutdown ?? false, status, sources, customTags, favorites };
+}
+async function loadBootstrap() {
+  if (bootstrapped) return;
+  if (bootstrapPromise) return bootstrapPromise;
+  const id = statusGeneration;
+  const tagsAtStart = tagUI.generation, favoritesAtStart = favoriteRevision;
+  bootstrapPromise = bootstrapSnapshot().then(state => {
+    if (stopped || id !== statusGeneration) return;
+    const data = details(requireResult(state.status));
+    const library = record(data.library), workspace = record(data.workspace);
+    const setup = record(data.setup);
+    updateBinding("library", library.directorySource === "legacy-default" ? "" : String(library.root ?? ""), library.directorySource, setup.libraryBound === true);
+    updateBinding("workspace", String(workspace.root ?? ""), workspace.directorySource, setup.workspaceBound === true);
+    el("setup-banner").dataset.needsLibrary = String(setup.libraryBound === false);
+    updateSetupBanner();
+    canShutdown = state.canShutdown; button("shutdown").hidden = !canShutdown;
+    clientVersion = state.version;
+    el("connection-state").textContent = `本地服务 · ${clientVersion}`;
+    sourceRows = listedSources(details(requireResult(state.sources)));
+    renderSearchProviders(sourceRows);
+    if (tagsAtStart === tagUI.generation) { tagUI.apply(state.customTags); refreshFilterControls(); }
+    if (favoritesAtStart === favoriteRevision) setFavorites(state.favorites);
+    bootstrapped = true;
+  }).finally(() => { if (id === statusGeneration) bootstrapPromise = undefined; });
+  return bootstrapPromise;
+}
+let statusGeneration = 0;
+let networkLoaded = false;
+let networkPromise: Promise<void> | undefined;
 async function loadStatus(force = false) {
-  if (statusLoaded && !force) return;
-  if (statusPromise) return statusPromise;
-  statusPromise = refreshStatus();
-  try { await statusPromise; }
-  finally { statusPromise = undefined; }
+  if (force) {
+    ++statusGeneration;
+    statusLoaded = networkLoaded = bootstrapped = false;
+    statusPromise = networkPromise = bootstrapPromise = undefined;
+    await loadBootstrap();
+  }
+  const id = statusGeneration;
+  if (page !== "settings" && page !== "galleries") return;
+  if (!statusLoaded && !statusPromise) statusPromise = refreshCacheStatus(id).finally(() => { if (id === statusGeneration) statusPromise = undefined; });
+  if (page === "settings" && !networkLoaded && !networkPromise) networkPromise = refreshNetworkStatus(id).finally(() => { if (id === statusGeneration) networkPromise = undefined; });
+  await Promise.all([statusPromise, networkPromise]);
 }
 const refreshProxySettings = mountProxySettings(document, api);
-async function refreshStatus() {
-  const response = await call("figure_library_source_status");
-  if (stopped) return;
-  const data = details(response);
-  const library = record(data.library);
-  const workspace = record(data.workspace);
-  const setup = record(data.setup);
-  updateBinding("library", library.directorySource === "legacy-default" ? "" : String(library.root ?? ""), library.directorySource, setup.libraryBound === true);
-  updateBinding("workspace", String(workspace.root ?? ""), workspace.directorySource, setup.workspaceBound === true);
-  el("setup-banner").dataset.needsLibrary = String(setup.libraryBound === false);
-  updateSetupBanner();
-  const state = await api<Record<string, unknown>>("state");
-  if (stopped) return;
-  canShutdown = state.canShutdown === true;
-  button("shutdown").hidden = !canShutdown;
-  el("connection-state").textContent = `本地服务 · ${String(state.version)}`;
-  const sourceRows = listedSources(details(await call("figure_library_list_provider_sources")));
-  renderSearchProviders(sourceRows);
+async function refreshNetworkStatus(id: number) {
   await refreshProxySettings();
-  const cache = await api<Record<string, unknown>>("preview-cache");
-  const cacheStatus = await api<{ providers: Record<string, Record<string, unknown>> }>("gallery-cache/status");
+  if (!stopped && id === statusGeneration) networkLoaded = true;
+}
+async function refreshCacheStatus(id: number) {
+  const [cache, cacheStatus] = await Promise.all([
+    api<Record<string, unknown>>("preview-cache"), api<{ providers: Record<string, Record<string, unknown>> }>("gallery-cache/status"),
+  ]);
+  if (stopped || id !== statusGeneration) return;
   galleryCacheStatuses = cacheStatus.providers ?? {};
   el("preview-cache-directory").textContent = String(cache.directory ?? "");
   const cacheBytes = Number(cache.bytes ?? 0);
@@ -639,7 +717,6 @@ async function refreshStatus() {
   renderPreviewCacheGalleries(cacheGalleries);
   renderProviderSources(sourceRows);
   refreshSelection();
-  await refreshCustomTags();
   statusLoaded = true;
 }
 function formatBytes(bytes: number) {
@@ -770,7 +847,7 @@ async function manageGalleryCache(providerId: string, sourceLabel: string, mode:
       await api("gallery-cache/start", { planDigest: plan.planDigest, confirmedBy: "user" });
       modal.close();
       notify(`「${sourceLabel}」正在后台${title}，可在右下角查看进度。`);
-      await refreshCacheTasks();
+      await refreshCacheTasks(true);
     } catch (error) { status.textContent = String(error); }
     finally { busy = false; close.disabled = false; }
   });
@@ -914,12 +991,15 @@ function mountLibraryThumbnail(preview: HTMLElement) {
   preview.replaceChildren(image);
   image.src = preview.dataset.thumbnail;
 }
-async function loadLibrary() {
-  await refreshCustomTags();
+async function loadLibrary(refreshTags = true) {
+  const id = ++libraryRequest;
   const customTag = el<HTMLSelectElement>("library-custom-tag").value;
-  const items = records(details(requireResult(await api("library"))).items).filter(item => !customTag || tagUI.tagsFor({ providerId: LOCAL_TAG_PROVIDER, templateId: String(item.templateId) }).includes(customTag));
+  const [response] = await Promise.all([api("library"), refreshTags ? refreshCustomTags() : undefined]);
+  if (id !== libraryRequest) return;
+  const items = records(details(requireResult(response)).items).filter(item => !customTag || tagUI.tagsFor({ providerId: LOCAL_TAG_PROVIDER, templateId: String(item.templateId) }).includes(customTag));
   const target = el("library-items");
   target.replaceChildren();
+  tagUI.prune();
   applyLibraryLayout();
   if (!items.length) { target.append(node("div", customTag ? "没有符合此自定义标签的图片。" : "我的图库还没有资产。用「创建参考图」收入图片和代码。", "local-empty")); return; }
   for (const item of items) {
@@ -1110,7 +1190,7 @@ el("discover-page").addEventListener("click", (event) => {
       const nextButtons = [...document.querySelectorAll<HTMLButtonElement>(".page-next")];
       nextButtons.forEach(control => { control.disabled = true; });
       try {
-        const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor });
+        const response = await api("gallery-page", { resultSetId: result.resultSetId, cursor: result.pagination.nextCursor, thumbnailDelivery: "lazy" });
         if (request !== galleryRequest || !browsing.isShowing(result)) return;
         displayResult(response);
         el("results-heading").scrollIntoView({ block: "start" });
@@ -1123,6 +1203,7 @@ el("discover-page").addEventListener("click", (event) => {
     if (el("cards").getAttribute("aria-busy") === "true") return;
     const previous = browsing.previousPage;
     if (previous) {
+      galleryRequest++;
       display(previous);
       el("results-heading").scrollIntoView({ block: "start" });
     }
@@ -1254,12 +1335,19 @@ async function connect() {
     await api("connect", { ticket });
     persistPage(initial);
   }
-  const state = await api<{ version: string }>("state");
-  const updates = mountClientUpdates(document, state.version, force => api("updates/check", { force }));
-  void updates.check(false);
-  await loadStatus();
   await showPage(initial);
-  watchCacheTasks(() => loadStatus(true));
+  const updates = mountClientUpdates(document, clientVersion, force => api("updates/check", { force }));
+  const afterPaint = () => {
+    if (stopped) return;
+    void updates.check(false);
+    watchCacheTasks(async () => {
+      statusLoaded = false;
+      await loadStatus();
+      if (page === "discover" && browsing.current) await refreshReferenceCards(browsing.current);
+    });
+  };
+  if (window.requestIdleCallback) window.requestIdleCallback(afterPaint, { timeout: 1500 });
+  else window.setTimeout(afterPaint, 0);
 }
 void run(connect);
 

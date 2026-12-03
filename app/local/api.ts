@@ -13,15 +13,19 @@ export function requireResult(result: CallToolResult) {
   }
   return result;
 }
-export async function api<T = CallToolResult>(endpoint: string, body?: unknown): Promise<T> {
+export class LocalHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+export async function api<T = CallToolResult>(endpoint: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${endpoint}`, {
     method: body === undefined ? "GET" : "POST",
-    credentials: "same-origin",
+    credentials: "same-origin", signal,
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const value: unknown = await response.json();
-  if (!response.ok) throw new Error(String(record(value).error ?? `连接失败 (${response.status})`));
+  if (!response.ok) throw new LocalHttpError(response.status, String(record(value).error ?? `连接失败 (${response.status})`));
   return value as T;
 }
 export async function call(name: string, args: Record<string, unknown> = {}, approve = false) {
@@ -36,13 +40,28 @@ export async function upload(file: File) {
   if (!response.ok) throw new Error(String(value.error));
   return String(value.sourcePath);
 }
-export function imageData(result: CallToolResult) {
-  const image = result.content.find((item) => item.type === "image");
-  if (!image) throw new Error("服务没有返回可显示的图片");
-  return { ...image, url: `data:${image.mimeType};base64,${image.data}` };
+/** Only immutable local URLs can supply exact pixels. Deferred card URLs are never evidence. */
+export async function fetchExactImage(data: Record<string, unknown>, signal: AbortSignal) {
+  const { previewUrl, transportSha256, transportMime } = data;
+  if (typeof transportSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(transportSha256) ||
+      typeof previewUrl !== "string" || previewUrl !== `/api/thumb/${transportSha256}` || typeof transportMime !== "string" ||
+      !["image/png", "image/jpeg", "image/webp"].includes(transportMime)) throw new Error("精确图片地址或类型无效");
+  const response = await fetch(previewUrl, { credentials: "same-origin", redirect: "error", signal });
+  if (!response.ok || response.headers.get("content-type")?.split(";")[0]?.trim() !== transportMime) throw new Error("无法读取精确图片");
+  const bytes = await response.arrayBuffer();
+  const sha256 = await verifyDigest(bytes, transportSha256);
+  return { sha256, blob: new Blob([bytes], { type: transportMime }) };
 }
-export async function imageHash(data: string) {
-  const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+async function verifyDigest(bytes: BufferSource, expected: unknown) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(hash)).map((value) => value.toString(16).padStart(2, "0")).join("");
+  const sha256 = Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, "0")).join("");
+  if (sha256 !== expected) throw new Error("精确图片传输校验失败");
+  return sha256;
+}
+/** Compatibility for local responses that contain only verified inline bytes, never a card placeholder. */
+export async function inlineExactImage(response: CallToolResult) {
+  const image = response.content.find(item => item.type === "image");
+  if (!image || !["image/png", "image/jpeg", "image/webp"].includes(image.mimeType)) throw new Error("服务没有返回精确图片");
+  const sha256 = await verifyDigest(Uint8Array.from(atob(image.data), ch => ch.charCodeAt(0)), details(response).transportSha256);
+  return { sha256, url: `data:${image.mimeType};base64,${image.data}` };
 }

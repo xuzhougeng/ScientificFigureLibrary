@@ -63,45 +63,49 @@ export class CacheStateDatabase {
     this.db = db;
   }
 
-  static async open(libraryRoot: string) {
-    const directory = path.join(libraryRoot, "indexes");
-    await fsPromises.mkdir(directory, { recursive: true });
-    const file = path.join(directory, "cache-state.sqlite");
+  static open(file: string) {
     const db = new DatabaseSync(file);
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS cache_state_schema (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        version INTEGER NOT NULL
-      );
-      INSERT OR IGNORE INTO cache_state_schema (id, version) VALUES (1, 1);
-      CREATE TABLE IF NOT EXISTS gallery_cache_state (
-        provider_id TEXT NOT NULL,
-        cache_kind TEXT NOT NULL CHECK (cache_kind IN ('preview', 'source-archive')),
-        source_identity TEXT NOT NULL,
-        source_label TEXT,
-        cache_root TEXT NOT NULL,
-        declared_count INTEGER NOT NULL DEFAULT 0,
-        cached_count INTEGER NOT NULL DEFAULT 0,
-        missing_count INTEGER NOT NULL DEFAULT 0,
-        bytes_declared INTEGER NOT NULL DEFAULT 0,
-        bytes_cached INTEGER NOT NULL DEFAULT 0,
-        last_scanned_at TEXT,
-        last_cached_at TEXT,
-        last_verified_at TEXT,
-        task_id TEXT,
-        task_state TEXT,
-        task_processed INTEGER,
-        task_total INTEGER,
-        last_error TEXT,
-        PRIMARY KEY (provider_id, cache_kind)
-      );
-    `);
-    const schema = db.prepare("SELECT version FROM cache_state_schema WHERE id = 1").get() as { version?: number } | undefined;
-    if (Number(schema?.version ?? 0) < 2) {
-      db.exec("DELETE FROM gallery_cache_state; UPDATE cache_state_schema SET version = 2 WHERE id = 1;");
-    }
-    return new CacheStateDatabase(file, db);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+      const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cache_state_schema'").get();
+      // Avoid an INSERT OR IGNORE transaction (and WAL checkpoint) on every
+      // status poll. Initialize both tables atomically, once per database.
+      if (!initialized) db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS cache_state_schema (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          version INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO cache_state_schema (id, version) VALUES (1, 1);
+        CREATE TABLE IF NOT EXISTS gallery_cache_state (
+          provider_id TEXT NOT NULL,
+          cache_kind TEXT NOT NULL CHECK (cache_kind IN ('preview', 'source-archive')),
+          source_identity TEXT NOT NULL,
+          source_label TEXT,
+          cache_root TEXT NOT NULL,
+          declared_count INTEGER NOT NULL DEFAULT 0,
+          cached_count INTEGER NOT NULL DEFAULT 0,
+          missing_count INTEGER NOT NULL DEFAULT 0,
+          bytes_declared INTEGER NOT NULL DEFAULT 0,
+          bytes_cached INTEGER NOT NULL DEFAULT 0,
+          last_scanned_at TEXT,
+          last_cached_at TEXT,
+          last_verified_at TEXT,
+          task_id TEXT,
+          task_state TEXT,
+          task_processed INTEGER,
+          task_total INTEGER,
+          last_error TEXT,
+          PRIMARY KEY (provider_id, cache_kind)
+        );
+        COMMIT;
+      `);
+      const schema = db.prepare("SELECT version FROM cache_state_schema WHERE id = 1").get() as { version?: number } | undefined;
+      if (Number(schema?.version ?? 0) < 2) {
+        db.exec("DELETE FROM gallery_cache_state; UPDATE cache_state_schema SET version = 2 WHERE id = 1;");
+      }
+      return new CacheStateDatabase(file, db);
+    } catch (error) { db.close(); throw error; }
   }
 
   get(providerId: string, kind: CacheKind, sourceIdentity: string) {
@@ -154,7 +158,15 @@ export class CacheStateDatabase {
 export async function cacheStateDatabase(libraryRoot: string) {
   // Keep the file check explicit so a replaced database path fails closed.
   const directory = path.join(libraryRoot, "indexes");
-  await fsPromises.mkdir(directory, { recursive: true });
+  for (const parent of [libraryRoot, directory]) {
+    try {
+      const stat = await fsPromises.lstat(parent);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("cache state directory must be a regular directory");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await fsPromises.mkdir(parent, { recursive: true });
+    }
+  }
   const file = path.join(directory, "cache-state.sqlite");
   try {
     const stat = await fsPromises.lstat(file);
@@ -163,14 +175,14 @@ export async function cacheStateDatabase(libraryRoot: string) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   try {
-    return await CacheStateDatabase.open(libraryRoot);
+    return CacheStateDatabase.open(file);
   } catch (error) {
     // This database is derived state. Preserve a corrupt file for diagnosis and
     // rebuild a clean index so a bad cache index cannot block the local client.
-    if (error instanceof Error && /sqlite|database|malformed|corrupt/iu.test(error.message)) {
+    if (error instanceof Error && "errcode" in error && (error.errcode === 11 || error.errcode === 26)) {
       const backup = `${file}.corrupt-${Date.now()}`;
-      await fsPromises.rename(file, backup).catch(() => undefined);
-      return CacheStateDatabase.open(libraryRoot);
+      await fsPromises.rename(file, backup);
+      return CacheStateDatabase.open(file);
     }
     throw error;
   }

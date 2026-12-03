@@ -189,6 +189,7 @@ export class PreviewConfirmationStore<Session = unknown> {
     }
     const previewChallenge = token("challenge");
     this.challenges.set(previewChallenge, { ...input, previewChallenge });
+    if (this.challenges.size > 512) this.challenges.delete(this.challenges.keys().next().value!);
     return previewChallenge;
   }
 
@@ -215,6 +216,7 @@ export class PreviewConfirmationStore<Session = unknown> {
       consumed: false,
     };
     this.receipts.set(previewReceipt, receipt);
+    if (this.receipts.size > 512) this.receipts.delete(this.receipts.keys().next().value!);
     return { ...receipt };
   }
 

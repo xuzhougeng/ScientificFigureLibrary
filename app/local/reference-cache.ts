@@ -20,9 +20,9 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, c
   return value;
 }
 
-export async function referenceStatuses(resultSetId: string, candidates: Array<{ candidateId: string }>) {
+export async function referenceStatuses(resultSetId: string, candidates: Array<{ candidateId: string }>, summary = false) {
   if (!candidates.length) return [];
-  return (await api<{ items: ReferenceCacheStatus[] }>("reference-cache/status", { resultSetId, candidateIds: candidates.map((candidate) => candidate.candidateId) })).items;
+  return (await api<{ items: ReferenceCacheStatus[] }>("reference-cache/status", { resultSetId, candidateIds: candidates.map((candidate) => candidate.candidateId), ...(summary ? { summary: true } : {}) })).items;
 }
 
 export async function writeReferencePrompts(prompts: string[]) {

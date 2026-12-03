@@ -330,3 +330,8 @@ html.dialog-open .local-main { overflow: hidden; }
 .color-loupe[hidden] { display: none; }
 .color-loupe canvas { display: block; border-radius: 4px; }
 .color-loupe-label { text-align: center; color: #1d2a23; font: 600 12px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+/* A card image is only a placeholder while the exact transport is verified. */
+.detail-preview-pending:has([data-preview-placeholder])::before { display: none; }
+.detail-preview-pending [data-preview-placeholder] { opacity: .72; object-fit: contain; }
+@media (prefers-reduced-motion: reduce) { .detail-preview-pending::before { animation: none; } }

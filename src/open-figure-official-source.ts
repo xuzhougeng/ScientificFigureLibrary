@@ -232,6 +232,7 @@ export class OfficialOpenFigureSourceManager implements OfficialOpenFigureRuntim
   #networkFailures = 0;
   #failClosed: { code: string; message: string } | undefined;
   #loaded = false;
+  #disposed = false;
 
   constructor(options: {
     paths?: ReturnType<typeof officialOpenFigurePaths>;
@@ -333,14 +334,14 @@ export class OfficialOpenFigureSourceManager implements OfficialOpenFigureRuntim
   }
 
   refreshOnProcessStart() {
-    if (!this.#loaded || this.#failClosed) return;
+    if (this.#disposed || !this.#loaded || this.#failClosed) return;
     if (!this.autoRefreshEffective()) return;
     return this.refreshInBackground({ ignoreTtl: true });
   }
 
   scheduleBackgroundRefresh() {
     this.clearTimer();
-    if (!this.autoRefreshEffective() || this.#failClosed) return;
+    if (this.#disposed || !this.autoRefreshEffective() || this.#failClosed) return;
     const delay = Math.max(
       0,
       (this.#state?.nextCheckAt ? Date.parse(this.#state.nextCheckAt) : this.now()) - this.now(),
@@ -350,6 +351,7 @@ export class OfficialOpenFigureSourceManager implements OfficialOpenFigureRuntim
   }
 
   dispose() {
+    this.#disposed = true;
     this.clearTimer();
   }
 

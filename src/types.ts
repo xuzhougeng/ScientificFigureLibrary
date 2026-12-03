@@ -313,6 +313,8 @@ export interface SearchRequest {
   limit?: number;
   /** Local gallery listing: keep every catalog entry, ignore retrieval score. */
   browse?: boolean;
+  /** Internal metadata-first gallery path: declaration is not proof of valid preview bytes. */
+  deferPreviewValidation?: boolean;
 }
 
 export type AssetKind = "plot_template" | "visual_reference";
