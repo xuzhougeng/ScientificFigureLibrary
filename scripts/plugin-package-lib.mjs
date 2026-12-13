@@ -213,7 +213,7 @@ export function assertPackagedGuidance({ packagedReadme, packagedProtocol, packa
     !packagedProtocol.includes("figure_library_plan_publication_pr") ||
     !packagedProtocol.includes("updateModelContext.text") ||
     !packagedSkill.includes(`Scientific Figure Library ${version}`) ||
-    !packagedSkill.includes("Materialization protocol v2") ||
+    (!packagedSkill.includes("Materialization protocol v3") && !packagedSkill.includes("Materialization protocol v2")) ||
     !packagedSkill.includes("figure_library_get_skill") ||
     !packagedSkill.includes("figure_library_get_candidate_images") ||
     !packagedSkill.includes("figure_library_search_page") ||

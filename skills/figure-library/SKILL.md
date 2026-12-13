@@ -171,7 +171,7 @@ Keep provenance/execution truth in metadata, not repeated template-facing discla
   if an external FigureYa/Open Figure archive is not yet cached in the local
   Source Pack). It returns the canonical plotting script and example CSV/TSV
   column previews in memory without materializing a template folder.
-- **4-step headless materialization (protocol v3, when writing a full template directory to disk):**
+- **4-step headless materialization (Materialization protocol v3, when writing a full template directory to disk):**
   when `planIncludesExactPreview` is `true` (`materializationProtocolVersion: 3`),
   call `figure_library_plan_materialize` directly with `resultSetId`,
   `selectionBasis` (`"user_selected"` after user choice, or `"delegated"` when
@@ -181,9 +181,10 @@ Keep provenance/execution truth in metadata, not repeated template-facing discla
   Review and show both the exact image and destination plan to obtain user
   approval before calling `figure_library_apply_materialize` with `planDigest`,
   a stable `operationId`, `expectedProviderId`, and `expectedTarget`.
-- **App / compatibility receipt path (protocol v2):** the App still uses its
+- **App / compatibility receipt path (Materialization protocol v2):** the App still uses its
   exact preview and click confirmation to issue a single-use `previewReceipt`;
-  legacy headless `figure_library_preview_exact_headless` →
+  `updateModelContext.text` hands a single selection to the headless path when
+  `serverTools` is absent, and legacy headless `figure_library_preview_exact_headless` →
   `figure_library_confirm_selection_headless` → `previewReceipt` also remains
   supported. Follow [library workflows](references/library-workflows.md) for
   cache modes, failures and replay. A lock file alone does not prove a successful Apply.
