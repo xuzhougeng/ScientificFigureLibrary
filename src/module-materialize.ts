@@ -861,6 +861,18 @@ async function download(source: ArchiveTransportSource, module: ModuleCatalogEnt
   return bytes;
 }
 
+/** Read verified Open Figure Module files in memory without writing to a project directory or executing code. */
+export async function readModuleArchiveFiles(options: {
+  index: ModuleCatalogIndex;
+  module: ModuleCatalogEntry;
+  sourcePackDir?: string;
+  allowNetwork: boolean;
+}): Promise<{ source: "source-pack" | "network"; files: Map<string, Uint8Array> }> {
+  const acquired = await acquireArchive(options);
+  const files = validateZip(acquired.bytes, options.module);
+  return { source: acquired.source === "source-pack" ? "source-pack" : "network", files };
+}
+
 /** Cache the pinned source archive, preserving the shared manifest and validation rules. */
 export async function cacheModuleSourceArchive(
   index: ModuleCatalogIndex,

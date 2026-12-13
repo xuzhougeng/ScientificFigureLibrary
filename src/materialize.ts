@@ -507,6 +507,49 @@ async function acquireArchive(options: {
   );
 }
 
+/** Read verified FigureYa template files in memory without writing to a project directory or executing code. */
+export async function readFigureYaArchiveFiles(options: {
+  catalog: FigureYaCatalog;
+  module: FigureYaModule;
+  sourcePackDir?: string;
+  allowNetwork: boolean;
+}): Promise<{ source: "source-pack" | "network"; files: Map<string, Uint8Array> }> {
+  const acquired = await acquireArchive(options);
+  let count = 0;
+  let expanded = 0;
+  const required = new Set(
+    [options.module.canonicalCode, options.module.primaryPreview, ...(options.module.requiredFiles ?? [])]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => validateArchivePath(value)),
+  );
+  const contents = unzipSync(acquired.bytes, {
+    filter(info: UnzipFileInfo) {
+      const safe = validateArchivePath(info.name);
+      count += 1;
+      if (count > MAX_FILES) throw new Error("archive contains too many entries");
+      if (safe.endsWith("/")) return false;
+      const include = matchesRequiredFile(safe, required) || shouldIncludeTemplateFile(safe);
+      if (!include) return false;
+      if (info.originalSize > MAX_FILE_BYTES) throw new Error(`archive file is too large: ${safe}`);
+      expanded += info.originalSize;
+      if (expanded > MAX_EXPANDED_BYTES) throw new Error("expanded archive exceeds 128 MiB");
+      return true;
+    },
+  });
+  const entries = Object.entries(contents).map(([rawName, data]) => ({
+    name: validateArchivePath(rawName),
+    data,
+  }));
+  const prefix = stripCommonRoot(entries.map(({ name }) => name), options.module.moduleId);
+  const files = new Map<string, Uint8Array>();
+  for (const { name, data } of entries) {
+    if (name.endsWith("/")) continue;
+    const relative = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    if (relative) files.set(relative, data);
+  }
+  return { source: acquired.source, files };
+}
+
 /** Cache verified source archives without materializing a project or executing code. */
 export async function cacheFigureYaSourceArchive(
   catalog: FigureYaCatalog,

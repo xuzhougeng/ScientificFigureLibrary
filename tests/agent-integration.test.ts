@@ -155,6 +155,53 @@ test("ordinary MCP host reads the single Skill, browses images/pages and materia
     assert.equal(record(data(await call("figure_library_apply_materialize", applyArgs)).envelope).outcome, "replayed");
     assert.equal(await fs.readFile(path.join(String(applyArgs.expectedTarget), "assets/code/plot.R"), "utf8"), "stop('must never execute')\n");
 
+    // Read-only code inspection fast-lane returns canonical plotting script without writing files.
+    const describedWithCode = await call("figure_library_describe", {
+      providerId: selected.providerId,
+      exactSelector: selected.exactSelector,
+      includeCode: true,
+    });
+    const codeInspection = record(data(describedWithCode).codeInspection);
+    assert.equal(codeInspection.availability, "ready");
+    assert.equal(codeInspection.source, "versioned-library");
+    const inspectedCodeFiles = entries(codeInspection.codeFiles);
+    assert.equal(inspectedCodeFiles[0]?.text, "stop('must never execute')\n");
+
+    // 4-step direct headless materialization (protocol v3): plan returns inline exact preview image + planDigest.
+    const secondCandidate = entries(data(search).candidates)[1]!;
+    assert.equal(
+      code(await call("figure_library_plan_materialize", {
+        providerId: secondCandidate.providerId,
+        exactSelector: secondCandidate.exactSelector,
+        resultSetId,
+        destination,
+        allowNetwork: false,
+      })),
+      "preview_required",
+    );
+    const directPlanned = await call("figure_library_plan_materialize", {
+      providerId: secondCandidate.providerId,
+      exactSelector: secondCandidate.exactSelector,
+      resultSetId,
+      selectionBasis: "user_selected",
+      destination,
+      allowNetwork: false,
+    });
+    assert.equal(code(directPlanned), "materialization_plan_ready");
+    const directBlocks = (record(directPlanned).content as Array<{ type: string; mimeType?: string }>);
+    assert.ok(directBlocks.some((block) => block.type === "image" && block.mimeType === "image/png"), "4-step plan must return the exact preview image");
+    const directPlan = record(data(directPlanned).plan);
+    assert.equal(record(directPlan.previewConfirmation).protocolVersion, 3);
+    assert.equal(record(directPlan.previewConfirmation).selectionBasis, "user_selected");
+    const directApplyArgs = {
+      planDigest: directPlan.planDigest,
+      operationId: "agent-direct-materialize",
+      expectedProviderId: secondCandidate.providerId,
+      expectedTarget: path.join(destination, String(secondCandidate.templateId)),
+    };
+    assert.equal(record(data(await call("figure_library_apply_materialize", directApplyArgs)).envelope).outcome, "applied");
+    assert.equal(record(data(await call("figure_library_apply_materialize", directApplyArgs)).envelope).outcome, "replayed");
+
     await publish("agent-four");
     assert.equal(code(await call("figure_library_get_candidate_images", { resultSetId, candidateIds: [selected.candidateId] })), "search_results_stale");
     await assert.rejects(client.readResource({ uri: String(selected.thumbnailUri) }), /changed|stale/iu);

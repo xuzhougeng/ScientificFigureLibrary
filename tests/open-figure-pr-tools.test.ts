@@ -527,7 +527,7 @@ test("real MCP Plan -> exact cached search -> confirmed Apply binds the same six
   const prior = process.env.FIGURE_LIBRARY_DIR;
   process.env.FIGURE_LIBRARY_DIR = published.root;
   const { createServer } = await import("../src/server.ts");
-  const server = await createServer({ openFigurePr: { ghRunner: runner, receiptDirectory: path.join(published.root, "receipts") } });
+  const server = await createServer({ toolProfile: "full", openFigurePr: { ghRunner: runner, receiptDirectory: path.join(published.root, "receipts") } });
   const client = new Client({ name: "ofm-review-integration", version: "0.6.3" });
   const [transport, serverTransport] = InMemoryTransport.createLinkedPair();
   const structured = (value: unknown) => (value as { structuredContent: Record<string, any> }).structuredContent;

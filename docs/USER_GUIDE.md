@@ -539,14 +539,17 @@ pages, and picks matches by meaning with a reason for each. Keyword search
 stays for named templates or chart types, and a keyword miss never means the
 library lacks the figure. Listed candidates display through the same image tool.
 
-To load fewer tools in a host, set `SFL_TOOL_PROFILE` in its MCP server
-configuration: `use` (finding, previewing and materializing templates; 28
-tools, about a third of the schema size), `author` (adds intake, review and
-publishing to Local Published) or `full` (default, every tool). For example, in
-a JSON MCP configuration add `"env": { "SFL_TOOL_PROFILE": "use" }` to the
-`figure-library` server entry. The local clients are not affected. After the user selects a
-candidate, use the existing exact headless preview/confirmation and Plan/Apply
-flow. Host image display must be tested separately from tool execution.
+External MCP sessions now default to the lightweight `SFL_TOOL_PROFILE=use`
+profile (finding, previewing, read-only code inspection and materializing
+templates; 28 tools, about a third of the full schema size). When you want an
+external Agent to run local intake/publishing or PR/bundle administration, set
+`"env": { "SFL_TOOL_PROFILE": "author" }` (46 tools) or `"full"` (all 62 tools)
+on the `figure-library` MCP entry. The local clients call the shared service
+directly and are not affected. After selecting a candidate, the Agent can either
+read canonical plotting code in memory via `figure_library_describe`
+(`includeCode: true`) or materialize files via the 4-step `plan_materialize`
+(which returns the exact preview image inline) → user approval →
+`apply_materialize`; the legacy receipt path remains compatible.
 
 ### 9.3 Protocol and related documents
 

@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 const [command, ...rest] = args;
 const local = args.includes("--local") && args.every(arg => ["--local", "--stdio", "--quiet", "--no-open", "--help", "-h", "--version"].includes(arg));
 
-if (command === "search" || command === "describe") {
+if (command === "search" || command === "catalog" || command === "describe") {
   await runMetadataCli(command, rest);
 } else if (command === "session") {
   try { await runSessionCli(rest); }
@@ -20,13 +20,14 @@ if (command === "search" || command === "describe") {
 
 Usage:
   ${CLI_NAME}                          Start the MCP server over stdio
+  ${CLI_NAME} catalog [--family-group <id>] [--domain <id>] [--limit N] [--json]
   ${CLI_NAME} search <query> [--limit N] [--json]
-  ${CLI_NAME} describe --ref-file <path|-> [--json]
+  ${CLI_NAME} describe --ref-file <path|-> [--include-code] [--json]
   ${CLI_NAME} session                  Use core library operations over JSON Lines
   ${CLI_NAME} --local [--no-open]      Start the local library client
   ${CLI_NAME} --local --stdio          Start the local client with MCP
 
-search and describe return metadata as JSON without an MCP host.
+catalog, search and describe return metadata (and optional read-only code) as JSON without an MCP host.
 Use ${CLI_NAME} <command> --help for inputs. With no arguments stdout is reserved for MCP.`);
 } else if (command === "--version" || (local && args.includes("--version"))) {
   console.log(VERSION);

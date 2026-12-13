@@ -6,9 +6,10 @@ The shell CLI first ships in [v0.11.0](https://github.com/xuzhougeng/ScientificF
 The preferred executable is `sfl` (lowercase) from the
 `scientific-figure-library` package; the long executable name
 `scientific-figure-library` is retained for compatibility. With no arguments
-either name still speaks stdio MCP. The separate
-`search` and `describe` subcommands emit metadata JSON (not MCP envelopes).
-See the [shell CLI contract and installation examples](QUICKSTART.md#shell-only-agent).
+either name still speaks stdio MCP. The separate `catalog`, `search`, and `describe` subcommands emit metadata JSON
+(not MCP envelopes), and `describe --include-code` optionally includes read-only
+canonical plotting code and example input-table column previews without writing
+project files. See the [shell CLI contract and installation examples](QUICKSTART.md#shell-only-agent).
 Only the complete provider-qualified `ref` travels between processes. It
 identifies an asset version, not a displayed image, user choice or receipt.
 A failed exact lookup must never resolve to a namesake or the current head.
@@ -224,10 +225,16 @@ materialize an exact result.
 > licensed submission. Export does not publish, sign, execute code, or create a
 > pull request.
 
-> **0.5.1 protocol migration (still required in 0.6.0):** `figure_library_plan_materialize`
-> requires a session-local, single-use `previewReceipt` produced only
-> after an exact preview and explicit confirmation. There is no receipt-free
-> compatibility path.
+> **Materialization protocol v3 (compatible with v2 receipts):**
+> `figure_library_plan_materialize` accepts either (a) `resultSetId` +
+> `selectionBasis` (`"user_selected"` or `"delegated"`) from the current
+> session—resolving the exact preview internally, binding `previewSha256` into
+> `planDigest`, and returning the exact preview image block together with the
+> read-only plan in 4 headless steps—or (b) a session-local, single-use
+> `previewReceipt` produced by App, local, or legacy headless confirmation.
+> In addition, `figure_library_describe` accepts `includeCode: true` (and
+> optional `includeInputs` / `allowNetwork`) as a zero-write read-only fast-lane
+> to inspect canonical plotting scripts and input-table headers in memory.
 >
 > **0.5.2 review truthfulness:** Working preview now has its own exact read-only
 > selector; Working and Published Reviews are reported separately; Published
@@ -594,7 +601,7 @@ thumbnail Data URLs are keyed by result-scoped `candidateId` under result
 MCP tools and the MCP App always receive inline Data URLs. Only the private
 local web client may opt in to URL thumbnails (`previewUrl` under the same
 `_meta` key, served by its authenticated local HTTP endpoint); see
-[本地客户端](LOCAL_CLIENT.md#卡片缩略图).
+[本地客户端](LOCAL_CLIENT.md#首屏卡片缩略图与详情加载).
 
 Each candidate includes `providerId` and `exactSelector`:
 
@@ -1269,16 +1276,16 @@ archive/reconcile, or one-step materialize tools in the standard 0.6 server.
 
 ### Tool profiles
 
-`SFL_TOOL_PROFILE` selects which tools the MCP adapter registers, so a host can
-load fewer tool schemas. It does not change the shared service, the local
-clients or any tool contract. Unset or empty means `full`; any other value
-than the three below stops the server at startup.
+`SFL_TOOL_PROFILE` selects which tools the MCP adapter registers, so a host
+loads only the retrieval and usage schemas by default. It does not change the
+shared service, the local clients or any tool contract. Unset or empty defaults
+to `use`; any other value than the three below stops the server at startup.
 
 | Profile | Registers | Measured `tools/list` size |
 | --- | --- | --- |
-| `use` | guidance, source status, search/pagination/catalog listing, candidate images, describe/preview, App and headless exact preview/confirmation, plot-task handoff, UI events, materialization, global/workspace binding, write-lock recovery, Provider source listing, diagnostics export, network and update status (28 tools) | about 24 KB |
+| `use` (default) | guidance, source status, search/pagination/catalog listing, candidate images, describe (including read-only `includeCode`)/preview, App and headless exact preview/confirmation, plot-task handoff, UI events, materialization, global/workspace binding, write-lock recovery, Provider source listing, diagnostics export, network and update status (28 tools) | about 24 KB |
 | `author` | `use` plus direct intake, review inspection, gate updates, publish, discard, restore and adoption (46 tools) | about 56 KB |
-| `full` (default) | every tool in the table above, including bundles, Provider source changes, publication export and GitHub/Open Figure PRs (62 tools), and any tool added later | about 72 KB |
+| `full` | every tool in the table above, including bundles, Provider source changes, publication export and GitHub/Open Figure PRs (62 tools), and any tool added later | about 72 KB |
 
 The list lives in [tool-profiles.ts](../src/tool-profiles.ts). A reduced profile
 adds a sentence to the server instructions naming it, so the Agent can ask
@@ -1304,10 +1311,10 @@ and the Wisp update feed, then uploads them to the GitHub Release. See
 
 The four host archives are:
 
-- `scientific-figure-library-wisp-0.12.0.zip` — install from Wisp **Settings → Plugins**
-- `scientific-figure-library-codex-0.12.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
-- `scientific-figure-library-claude-0.12.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
-- `scientific-figure-library-cursor-0.12.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-wisp-0.13.0.zip` — install from Wisp **Settings → Plugins**
+- `scientific-figure-library-codex-0.13.0.zip` — Codex plugin with `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, and `skills/figure-library`
+- `scientific-figure-library-claude-0.13.0.zip` — Claude Code plugin with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, and auto-discovered `skills/`
+- `scientific-figure-library-cursor-0.13.0.zip` — Cursor plugin with `.cursor-plugin/plugin.json`, plugin-root `mcp.json`, and auto-discovered `skills/`
 
 Each package uses its Host's plugin-root contract. Codex resolves `cwd: "."`
 from the installed plugin root, Claude expands `${CLAUDE_PLUGIN_ROOT}`, Cursor
@@ -1333,7 +1340,7 @@ from a checkout instead:
 
 ```bash
 npm run package:npm
-npm install --global ./release/scientific-figure-library-0.12.0.tgz
+npm install --global ./release/scientific-figure-library-0.13.0.tgz
 ```
 
 For a new MCP configuration with v0.11.0 or later, use `sfl` as the command (no
@@ -1394,7 +1401,7 @@ npm run package:source-pack -- \
 
 The helper verifies selected ZIP identities and caps a transport pack at 200
 MiB. Extract the resulting
-`release/figure-library-source-pack-volcano-0.12.0.zip` before use.
+`release/figure-library-source-pack-volcano-0.13.0.zip` before use.
 
 ## Catalog development
 
@@ -1433,7 +1440,7 @@ and exact inventory before atomically replacing `assets/community`. The source
 checkout and target must be separate directory trees. Packaging has an
 additional final-release gate that requires the three reviewed 1.0.0 seed
 releases; the empty bootstrap snapshot is valid for development tests but
-cannot be packaged as the 0.12.0 release.
+cannot be packaged as the 0.13.0 release.
 
 ## Markdown descriptions and bundled Skills
 

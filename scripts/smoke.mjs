@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { isolateTestEnvironment } from "./test-environment.mjs";
-import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
+import { assertExactToolInventory, assertUseToolInventory } from "./standard-tool-inventory.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -34,7 +34,9 @@ await fs.writeFile(
   `${JSON.stringify({ schema: "figure-library.smoke-execution.v1", exitCode: 0 })}\n`,
 );
 
-const childEnvironment = isolateTestEnvironment({ ...process.env }, smokeRoot, libraryDirectory);
+const defaultProfileEnvironment = isolateTestEnvironment({ ...process.env }, smokeRoot, libraryDirectory);
+delete defaultProfileEnvironment.SFL_TOOL_PROFILE;
+const childEnvironment = { ...defaultProfileEnvironment, SFL_TOOL_PROFILE: "full" };
 
 const client = new Client({ name: "scientific-figure-library-smoke", version: VERSION });
 const transport = new StdioClientTransport({
@@ -82,7 +84,23 @@ try {
   await client.connect(transport);
   smokeStep = "list-tools";
   const listed = await client.listTools();
-  const names = assertExactToolInventory(listed.tools, "standard server");
+  const names = assertExactToolInventory(listed.tools, "standard server (full profile)");
+  {
+    const defaultClient = new Client({ name: "scientific-figure-library-default-profile-smoke", version: VERSION });
+    const defaultTransport = new StdioClientTransport({
+      command: process.execPath,
+      args: [serverEntry],
+      stderr: "pipe",
+      env: defaultProfileEnvironment,
+    });
+    try {
+      await defaultClient.connect(defaultTransport);
+      const defaultListed = await defaultClient.listTools();
+      assertUseToolInventory(defaultListed.tools, "standard server (default use profile)");
+    } finally {
+      await defaultClient.close().catch(() => undefined);
+    }
+  }
   const networkResult = await client.callTool({ name: "figure_library_network_status", arguments: {} });
   const networkStatus = networkResult.structuredContent;
   assertTextFields(networkResult, ["OUTCOME: ok", "TERMINAL: true", "RETRY_SAME_CALL: false", "CODE: network_status"], "network status");

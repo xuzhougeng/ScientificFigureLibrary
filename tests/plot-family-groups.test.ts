@@ -35,8 +35,12 @@ test("FigureYa entries without a chart family fall back to template ID words wit
   assert.equal(plotFamilyGroup({ plotFamily: "survival", templateId: "FigureYa128Prognostic" }), "survival");
 });
 
-test("every grouping result is a declared group id", () => {
+test("every grouping result is a declared group id and canonical group ids are idempotent", () => {
   for (const value of ["", "anything", "sankey", "table", "combo", "line"]) {
     assert.ok((PLOT_FAMILY_GROUP_IDS as readonly string[]).includes(plotFamilyGroup({ plotFamily: value })));
+  }
+  for (const groupId of PLOT_FAMILY_GROUP_IDS) {
+    if (groupId === "other" || groupId === "unclassified") continue;
+    assert.equal(plotFamilyGroup({ plotFamily: groupId }), groupId, `canonical groupId ${groupId} must map to itself`);
   }
 });

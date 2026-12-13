@@ -1,6 +1,6 @@
 import { ZIP_PLUGIN_TARGETS, pluginManifestPath } from "./plugin-zip-targets.mjs";
 import { isolateTestEnvironment } from "./test-environment.mjs";
-import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
+import { assertExactToolInventory, assertUseToolInventory } from "./standard-tool-inventory.mjs";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -464,7 +464,22 @@ export async function smokePackagedPlugin({ host, unpacked, version }) {
     });
     await withTimeout(client.connect(transport), 20_000, `${host} MCP initialize`);
     const listed = await withTimeout(client.listTools(), 20_000, `${host} MCP tools/list`);
-    const names = assertExactToolInventory(listed.tools, `${host} plugin`);
+    const names = assertUseToolInventory(listed.tools, `${host} plugin (default use profile)`);
+    const fullClient = new Client({ name: `sfl-${host}-foreign-cwd-full-smoke`, version });
+    try {
+      const fullTransport = new StdioClientTransport({
+        command: server.command,
+        args: server.args,
+        cwd: server.cwd,
+        env: { ...environment, SFL_TOOL_PROFILE: "full" },
+        stderr: "pipe",
+      });
+      await withTimeout(fullClient.connect(fullTransport), 20_000, `${host} MCP full initialize`);
+      const fullListed = await withTimeout(fullClient.listTools(), 20_000, `${host} MCP full tools/list`);
+      assertExactToolInventory(fullListed.tools, `${host} plugin (full profile)`);
+    } finally {
+      await fullClient.close().catch(() => undefined);
+    }
     const skillFiles = Object.keys(unpacked).filter((file) => file.endsWith("/SKILL.md"));
     if (JSON.stringify(skillFiles) !== JSON.stringify(["skills/figure-library/SKILL.md"])) {
       throw new Error(`${host} must package exactly one core Skill`);

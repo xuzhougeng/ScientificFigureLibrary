@@ -64,13 +64,54 @@ export const STANDARD_TOOL_NAMES = Object.freeze([
   "figure_library_template_history",
 ].sort());
 
-/** @param {{ name: string }[]} tools @param {string} label */
-export function assertExactToolInventory(tools, label) {
+/** Frozen default (`use`) profile contract for out-of-the-box external Agent sessions. */
+export const DEFAULT_USE_TOOL_NAMES = Object.freeze([
+  "figure_library_apply_bind_global",
+  "figure_library_apply_bind_workspace",
+  "figure_library_apply_materialize",
+  "figure_library_apply_recover_write_lock",
+  "figure_library_confirm_selection",
+  "figure_library_confirm_selection_headless",
+  "figure_library_create_plot_task_headless",
+  "figure_library_describe",
+  "figure_library_export_diagnostics",
+  "figure_library_get_candidate_images",
+  "figure_library_get_skill",
+  "figure_library_list_catalog",
+  "figure_library_list_provider_sources",
+  "figure_library_network_status",
+  "figure_library_network_test",
+  "figure_library_open",
+  "figure_library_plan_bind_global",
+  "figure_library_plan_bind_workspace",
+  "figure_library_plan_materialize",
+  "figure_library_plan_recover_write_lock",
+  "figure_library_preview",
+  "figure_library_preview_exact",
+  "figure_library_preview_exact_headless",
+  "figure_library_record_ui_event",
+  "figure_library_search",
+  "figure_library_search_page",
+  "figure_library_source_status",
+  "figure_library_update_status",
+].sort());
+
+function assertInventory(tools, expected, label) {
   const names = tools.map(tool => tool.name).sort();
-  if (names.length !== STANDARD_TOOL_NAMES.length || names.some((name, i) => name !== STANDARD_TOOL_NAMES[i])) {
-    const missing = STANDARD_TOOL_NAMES.filter(name => !names.includes(name));
-    const unexpected = names.filter(name => !STANDARD_TOOL_NAMES.includes(name));
+  if (names.length !== expected.length || names.some((name, i) => name !== expected[i])) {
+    const missing = expected.filter(name => !names.includes(name));
+    const unexpected = names.filter(name => !expected.includes(name));
     throw new Error(`${label} tool inventory differs: missing=${JSON.stringify(missing)} unexpected=${JSON.stringify(unexpected)}`);
   }
   return names;
+}
+
+/** @param {{ name: string }[]} tools @param {string} label */
+export function assertExactToolInventory(tools, label) {
+  return assertInventory(tools, STANDARD_TOOL_NAMES, label);
+}
+
+/** @param {{ name: string }[]} tools @param {string} label */
+export function assertUseToolInventory(tools, label) {
+  return assertInventory(tools, DEFAULT_USE_TOOL_NAMES, label);
 }

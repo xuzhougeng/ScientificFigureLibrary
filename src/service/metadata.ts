@@ -1,6 +1,10 @@
 import type { ExactTemplateSelector, TemplateCandidate } from "../types.ts";
 import type { ProviderDescription, ResolvedProviderTemplate } from "../provider-registry.ts";
 import { assertLocalPublishedSelectorMatches } from "../providers.ts";
+import { catalogEntrySummary, type CatalogListingDetail } from "../catalog-listing.ts";
+import { candidateDomains } from "../domains.ts";
+import { plotFamilyGroups } from "../plot-family-groups.ts";
+import type { TemplateCodeInspection } from "../code-inspection.ts";
 
 /** A metadata reference names one immutable provider revision, not a search/preview credential. */
 function identity(providerId: string, templateId: string, exactSelector: ExactTemplateSelector, sourceLabel: string) {
@@ -18,13 +22,35 @@ export function candidateMetadata(candidate: TemplateCandidate) {
   };
 }
 
+export function catalogCandidateMetadata(candidate: TemplateCandidate, detail: CatalogListingDetail = "compact") {
+  const familyGroups = plotFamilyGroups(candidate);
+  return {
+    ...identity(candidate.providerId, candidate.templateId, candidate.exactSelector, candidate.sourceLabel),
+    title: candidate.title,
+    ...(candidate.titleEn && { titleEn: candidate.titleEn }),
+    familyGroup: familyGroups[0]!,
+    familyGroups,
+    domains: candidateDomains(candidate),
+    plotFamily: candidate.plotFamily || "unclassified",
+    language: candidate.language || "unknown",
+    assetKind: candidate.assetKind,
+    ...(candidate.templateKind ? { templateKind: candidate.templateKind } : {}),
+    summary: catalogEntrySummary(candidate, detail),
+  };
+}
+
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
 /** Select public descriptive fields; never forward the adapter's full content/review/manifest,
  * working paths, file inventory, raw bytes or transport-specific details. */
-export function describeMetadata(resolved: ResolvedProviderTemplate, description: ProviderDescription, sourceLabel: string) {
+export function describeMetadata(
+  resolved: ResolvedProviderTemplate,
+  description: ProviderDescription,
+  sourceLabel: string,
+  codeInspection?: TemplateCodeInspection,
+) {
   const { detail } = description;
   let metadata: Record<string, unknown> = detail;
   if (resolved.value.kind === "local-published") {
@@ -47,5 +73,9 @@ export function describeMetadata(resolved: ResolvedProviderTemplate, description
   return {
     ...identity(resolved.providerId, resolved.templateId, resolved.exactSelector, sourceLabel),
     title: typeof metadata.title === "string" ? metadata.title : resolved.templateId, ...publicFields,
+    ...(Array.isArray(metadata.packages) ? { packages: metadata.packages } : {}),
+    ...(Array.isArray(metadata.codeFiles) ? { codeFiles: metadata.codeFiles } : {}),
+    ...(Array.isArray(metadata.inputFiles) ? { inputFiles: metadata.inputFiles } : {}),
+    ...(codeInspection ? { codeInspection } : {}),
   };
 }

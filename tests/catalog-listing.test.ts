@@ -7,8 +7,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildCatalogListing, catalogEntrySummary } from "../src/catalog-listing.ts";
 import { ensureLibraryRootMarker } from "../src/library-runtime.ts";
-import { DefaultProviderRegistry, FigureYaProviderAdapter, LocalPublishedProviderAdapter } from "../src/provider-registry.ts";
-import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID } from "../src/providers.ts";
+import { DefaultProviderRegistry, FigureYaProviderAdapter, LocalPublishedProviderAdapter, ModuleCatalogProviderAdapter } from "../src/provider-registry.ts";
+import { ModuleCatalogIndex } from "../src/module-catalog.ts";
+import { FIGUREYA_PROVIDER_ID, LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID } from "../src/providers.ts";
 import { createServer } from "../src/server.ts";
 import type { TemplateCandidate } from "../src/types.ts";
 import { VersionedTemplateLibrary, type VersionedTemplateCandidate } from "../src/versioned-library.ts";
@@ -200,4 +201,129 @@ test("catalog listing summaries are single-line, bounded and fill missing facets
   const empty = buildCatalogListing({ resultSetId: "rs", catalogRevision: "rev", candidates: [], sources: [] }, 0, 10);
   assert.equal(empty.structured.total, 0);
   assert.match(empty.lines.at(-1)!, /do not claim the whole library lacks/u);
+
+  // Boilerplate render/synthetic disclaimers are stripped, and title-only descriptions fall back to scientificQuestion + visualProfile.
+  const noisy = {
+    providerId: "p",
+    templateId: "labelled-subtype-umap",
+    exactSelector: { providerId: "p" },
+    title: "T细胞亚群标注UMAP",
+    titleEn: "Labelled T-cell-subtype UMAP",
+    description: "**Labelled T-cell-subtype UMAP**",
+    scientificQuestion: "T细胞亚群在嵌入坐标上如何分布？",
+    application: "替换细胞坐标与亚群注释。",
+    visualProfile: "scatter；保留来源的完整图形单位。多亚群分区配色与簇内描边标签框。",
+    excerpt: "",
+    plotFamily: "scatter",
+    language: "R",
+    assetKind: "plot_template",
+  } as unknown as TemplateCandidate;
+  const cleanedSummary = catalogEntrySummary(noisy, "full");
+  assert.doesNotMatch(cleanedSummary, /^Labelled T-cell-subtype UMAP$/u);
+  assert.match(cleanedSummary, /T细胞亚群在嵌入坐标上如何分布/u);
+  assert.match(cleanedSummary, /多亚群分区配色与簇内描边标签框/u);
+
+  const disclaimerHeavy = {
+    providerId: "p",
+    templateId: "bar-jitter-errorbar",
+    exactSelector: { providerId: "p" },
+    title: "柱状抖动散点误差棒",
+    description: "用柱、抖动点和误差棒展示分组丰度差异。preview 由 organized.R 渲染；数据为 sample() 模拟，不是论文结果。",
+    excerpt: "",
+    plotFamily: "bar",
+    language: "R",
+    assetKind: "plot_template",
+  } as unknown as TemplateCandidate;
+  assert.doesNotMatch(catalogEntrySummary(disclaimerHeavy, "compact"), /organized\.R|不是论文结果/u);
+  assert.match(catalogEntrySummary(disclaimerHeavy, "compact"), /用柱、抖动点和误差棒展示分组丰度差异/u);
+});
+
+test("catalog listing collapses Local Published / Open Figure Modules duplicates and excludes analysis-only modules by default", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "sfl-catalog-dedupe-"));
+  const overrides = {
+    FIGURE_LIBRARY_DIR: path.join(root, "library"), FIGURE_WORKSPACE_DIR: path.join(root, "workspace"),
+    SFL_WORKSPACE_LOCATOR_PATH: path.join(root, "config/workspace-locator.json"),
+    SFL_DIAGNOSTICS_DIR: path.join(root, "diagnostics"),
+    XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data"),
+    APPDATA: path.join(root, "config"), LOCALAPPDATA: path.join(root, "data"),
+  };
+  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, overrides);
+  const bundledPersonal = await ModuleCatalogIndex.load(path.resolve(import.meta.dirname, "..", "assets", "personal-modules"), { validatePreviews: false });
+  const mirroredModuleId = bundledPersonal.catalog.modules[0]!.moduleId;
+  const server = await createServer({
+    registry: new DefaultProviderRegistry([
+      new LocalPublishedProviderAdapter(),
+      new FigureYaProviderAdapter(),
+      new ModuleCatalogProviderAdapter({ catalog: bundledPersonal }),
+    ]),
+  });
+  const client = new Client({ name: "catalog-dedupe-host", version: "1" });
+  try {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    await client.connect(a);
+    await ensureLibraryRootMarker(overrides.FIGURE_LIBRARY_DIR);
+    await fs.mkdir(overrides.FIGURE_WORKSPACE_DIR);
+    const library = new VersionedTemplateLibrary(overrides.FIGURE_LIBRARY_DIR);
+    await library.applyCreateWorking(await library.planCreateWorking({ templateId: mirroredModuleId, candidate: fixture(mirroredModuleId, "volcano", "R") }), "mirror-working");
+    await library.applyPublish(await library.planPublish({ templateId: mirroredModuleId }), "mirror-publish");
+
+    const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const deduped = data(await call("figure_library_list_catalog", {
+      providerIds: [LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID],
+      limit: 100,
+    }));
+    assert.equal(deduped.deduplicatedCount, 1);
+    const matchingMirrored = entries(deduped.entries).filter((entry) => entry.templateId === mirroredModuleId);
+    assert.equal(matchingMirrored.length, 1);
+    assert.equal(matchingMirrored[0]?.providerId, LOCAL_LIBRARY_PROVIDER_ID);
+
+    const withDuplicates = data(await call("figure_library_list_catalog", {
+      providerIds: [LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID],
+      includeDuplicates: true,
+      limit: 100,
+    }));
+    assert.equal(withDuplicates.deduplicatedCount, 0);
+    assert.equal(Number(withDuplicates.total), Number(deduped.total) + 1);
+
+    const personalOnly = data(await call("figure_library_list_catalog", {
+      providerIds: [PERSONAL_MODULE_PROVIDER_ID],
+      limit: 100,
+    }));
+    assert.equal(personalOnly.deduplicatedCount, 0);
+    assert.ok(entries(personalOnly.entries).some((entry) => entry.templateId === mirroredModuleId));
+
+    // Archiving a merged/retired Local series also suppresses its mirrored Open Figure Module in default multi-provider listings.
+    const retiredModuleId = bundledPersonal.catalog.modules[1]!.moduleId;
+    await library.applyCreateWorking(await library.planCreateWorking({ templateId: retiredModuleId, candidate: fixture(retiredModuleId, "heatmap", "R") }), "retired-working");
+    await library.applyPublish(await library.planPublish({ templateId: retiredModuleId }), "retired-publish");
+    const retiredSeriesPath = path.join(overrides.FIGURE_LIBRARY_DIR, "store/templates", retiredModuleId, "series.json");
+    const retiredSeries = JSON.parse(await fs.readFile(retiredSeriesPath, "utf8")) as Record<string, unknown>;
+    await fs.writeFile(retiredSeriesPath, `${JSON.stringify({ ...retiredSeries, status: "archived" }, null, 2)}\n`);
+    const afterRetire = data(await call("figure_library_list_catalog", {
+      providerIds: [LOCAL_LIBRARY_PROVIDER_ID, PERSONAL_MODULE_PROVIDER_ID],
+      limit: 100,
+    }));
+    assert.equal(afterRetire.deduplicatedCount, 2);
+    assert.equal(entries(afterRetire.entries).some((entry) => entry.templateId === retiredModuleId), false);
+
+    const figureYaDefault = data(await call("figure_library_list_catalog", {
+      providerIds: [FIGUREYA_PROVIDER_ID],
+      limit: 0,
+    }));
+    assert.ok(Number(figureYaDefault.excludedAnalysisCount) >= 20);
+    const figureYaAll = data(await call("figure_library_list_catalog", {
+      providerIds: [FIGUREYA_PROVIDER_ID],
+      includeAnalysisOnly: true,
+      limit: 0,
+    }));
+    assert.equal(figureYaAll.excludedAnalysisCount, 0);
+    assert.equal(Number(figureYaAll.total), Number(figureYaDefault.total) + Number(figureYaDefault.excludedAnalysisCount));
+  } finally {
+    await client.close();
+    await server.close();
+    for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

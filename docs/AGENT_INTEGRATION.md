@@ -42,9 +42,9 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 | 搜索 | 返回候选 ID、Provider 限定精确选择、可用缩略图 URI 和分页信息；App 专用缩略图保留兼容 |
 | 候选图片 | `figure_library_get_candidate_images` 返回 1–12 张有身份标签的标准 MCP 图片；也可按 URI 读取图片资源 |
 | 翻页 | `figure_library_search_page` 同时对 Agent 和 App 开放，复用原有不透明游标与过期检查 |
-| 目录枚举 | `figure_library_list_catalog` 返回各 Provider 数量、图型族/语言分面和每个模板一行的紧凑目录，供 Agent 按语义选择；候选 ID 可直接用于候选图片和精确预览 |
-| 精确看图与确认 | 复用 `figure_library_preview_exact_headless` 和 `figure_library_confirm_selection_headless` |
-| 材料化 | 复用 receipt、plan/apply、过期状态检查及重放语义 |
+| 目录枚举 | `figure_library_list_catalog` 返回各 Provider 数量、图型族/领域/语言分面和每个模板一行的紧凑目录（默认折叠 Local Published 与 Open Figure Modules 同 ID 镜像副本，并排除不出图的纯数据处理模块），供 Agent 按语义选择 |
+| 只读代码与表头速览 | `figure_library_describe`（传入 `includeCode: true`）与 `sfl describe --include-code` 直接在内存中只读返回规范绘图脚本及示例输入表列名样例，无需材料化落盘 |
+| 精确看图与 4 步材料化 | `figure_library_plan_materialize` 支持直接传入 `resultSetId` + `selectionBasis`，一次返回精确预览图与写入计划（协议 v3，4 步闭环）；原有的 `preview_exact_headless` → `confirm_selection_headless` → `previewReceipt` 保持兼容 |
 | 本地客户端与内置运行时 | macOS SwiftUI、Windows Node/Web 及随包运行时已确定为下一阶段方向，尚未实现；当前插件仍需可调用的 Node.js 22+ |
 | 本地 Web 与 MCP App | 本地网页由本机服务提供；MCP App 是面向支持宿主的可选候选界面。MCP URI 不能直接充当浏览器 URL |
 
@@ -58,9 +58,10 @@ SFL 管理可复用资产及其身份、版本、来源。具体研究任务、�
 先看 `sfl --help` 是否列出需要的 `search`、`describe` 或 `session`。
 缺少时按[安装说明](QUICKSTART.md#shell-only-agent)安装 GitHub Release 附带的 `scientific-figure-library-0.11.0.tgz`，不必等待或假设 npm registry 的 `latest` 已同步。不要用旧版本试跑子命令，它可能进入默认 stdio MCP 模式等待连接。
 
-- `search "火山图" --limit 3 --json` 适合宿主列出候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
-- `describe --ref-file "C:\SFL work\ref.json" --json` 在新的进程里按该引用读取同一精确版本。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
-- 两条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：搜索是 `figure-library.cli.search.v1`，读取 `candidates[*].ref`；详情是 `figure-library.cli.describe.v1`，从 `item` 取值。退出码 0 包括正常零结果；2 表示命令参数、UTF-8/JSON 或引用外层格式不合法，或两处 `providerId` 不一致；1 表示输入无法读取、来源不可用或 Provider 无法解析该精确身份（包括外层合法、但来源专属的 identity 内容损坏或过期）。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
+- `sfl catalog --limit 0` 先读取 Provider 计数与 `familyGroup` / `domain` / `language` 分面，再用 `sfl catalog --family-group embedding --domain single_cell --limit 50` 按语义浏览紧凑目录（`figure-library.cli.catalog.v1`），每条均自带完整 `ref`。
+- `search "火山图" --limit 3 --json` 适合按明确图名/模板名检索候选、来源和匹配依据。将返回候选的 `ref` 整个作为 JSON 数据保留，不按名称拼装引用。
+- `describe --ref-file "C:\SFL work\ref.json" [--include-code] [--allow-network] --json` 在新的进程里按该引用读取同一精确版本；加 `--include-code` 可直接只读获取规范绘图脚本与示例输入表列名样例（不写盘、不执行代码）。也可使用 `--ref-file -` 从标准输入读取 UTF-8 JSON。失败时不要自动换同名模板或新版。
+- 三条命令的成功输出均为单个 UTF-8 JSON（`--json` 可省略）：目录是 `figure-library.cli.catalog.v1`（读取 `entries[*].ref`），搜索是 `figure-library.cli.search.v1`（读取 `candidates[*].ref`），详情是 `figure-library.cli.describe.v1`（从 `item` 取值）。退出码 0 包括正常零结果；2 表示命令参数、UTF-8/JSON 或引用外层格式不合法，或两处 `providerId` 不一致；1 表示输入无法读取、来源不可用或 Provider 无法解析该精确身份（包括外层合法、但来源专属的 identity 内容损坏或过期）。失败仍从 stdout 读取带 `schema`、`error.code` 和 `error.message` 的 JSON，stderr 只可能有额外诊断；不要把失败解释成图库为空。
 - 以上两条一次性命令只解决**找条目、查元数据**，不接受跨进程的 `candidateId`、游标或预览凭证。不要把结构化描述当作已看图。
 
 **需要看图或写入时**，另起一个 `sfl session` 子进程，保持 stdin 打开，并在同一进程内完成这一段工作；不能反复新开 shell 来复用上次结果集。它在本机标准输入/输出上传输每行一个 JSON 对象，不启动网络监听。先发送 `{"id":1,"op":"help"}` 获取白名单，或发送 `{"id":2,"op":"help","args":{"op":"materialize-plan"}}` 获取该操作的真实参数 schema。[跨平台示例](../examples/cli-session.mjs)只演示读取，不替用户确认或应用计划。

@@ -66,9 +66,11 @@ export const PROFILE_TOOL_NAMES: Readonly<Record<Exclude<ToolProfile, "full">, R
   author: new Set([...USE_TOOLS, ...AUTHOR_TOOLS]),
 };
 
+export const DEFAULT_TOOL_PROFILE: ToolProfile = "use";
+
 export function resolveToolProfile(env: NodeJS.ProcessEnv = process.env): ToolProfile {
   const raw = env[TOOL_PROFILE_ENV]?.trim();
-  if (!raw) return "full";
+  if (!raw) return DEFAULT_TOOL_PROFILE;
   if ((TOOL_PROFILES as readonly string[]).includes(raw)) return raw as ToolProfile;
   throw new Error(`${TOOL_PROFILE_ENV} must be one of ${TOOL_PROFILES.join(", ")}`);
 }

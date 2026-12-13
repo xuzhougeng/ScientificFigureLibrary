@@ -179,6 +179,20 @@ export class PreviewConfirmationStore<Session = unknown> {
   }
 
   issueChallenge(input: PreviewBinding) {
+    this.assertResultSetCandidate(input);
+    const previewChallenge = token("challenge");
+    this.challenges.set(previewChallenge, { ...input, previewChallenge });
+    if (this.challenges.size > 512) this.challenges.delete(this.challenges.keys().next().value!);
+    return previewChallenge;
+  }
+
+  assertResultSetCandidate(input: {
+    resultSetId: string;
+    providerId: string;
+    exactSelectorDigest: string;
+    catalogRevision: string;
+    libraryBindingDigest: string;
+  }) {
     const resultSet = this.requireResultSet(input);
     const key = candidateKey(input.providerId, input.exactSelectorDigest);
     if (!resultSet.candidateKeys.has(key)) {
@@ -187,10 +201,7 @@ export class PreviewConfirmationStore<Session = unknown> {
         "The exact selector is not a member of this search result set.",
       );
     }
-    const previewChallenge = token("challenge");
-    this.challenges.set(previewChallenge, { ...input, previewChallenge });
-    if (this.challenges.size > 512) this.challenges.delete(this.challenges.keys().next().value!);
-    return previewChallenge;
+    return resultSet;
   }
 
   confirm(previewChallenge: string, confirmationMode: ConfirmationMode, displayedImageSha256?: string) {

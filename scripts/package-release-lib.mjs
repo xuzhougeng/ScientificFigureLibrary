@@ -1,5 +1,5 @@
 import { isolateTestEnvironment } from "./test-environment.mjs";
-import { assertExactToolInventory } from "./standard-tool-inventory.mjs";
+import { assertExactToolInventory, assertUseToolInventory } from "./standard-tool-inventory.mjs";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -409,7 +409,23 @@ export async function smokePackagedNpm(options) {
     });
     await withTimeout(client.connect(transport), 20_000, "npm MCP initialize");
     const listed = await withTimeout(client.listTools(), 20_000, "npm MCP tools/list");
-    return { toolCount: assertExactToolInventory(listed.tools, "npm package").length };
+    const defaultNames = assertUseToolInventory(listed.tools, "npm package (default use profile)");
+    const fullClient = new Client({ name: "sfl-npm-foreign-cwd-full-smoke", version: options.version });
+    try {
+      const fullTransport = new StdioClientTransport({
+        command: "node",
+        args: [entry],
+        cwd: foreignProjectDirectory,
+        env: { ...environment, SFL_TOOL_PROFILE: "full" },
+        stderr: "pipe",
+      });
+      await withTimeout(fullClient.connect(fullTransport), 20_000, "npm MCP full initialize");
+      const fullListed = await withTimeout(fullClient.listTools(), 20_000, "npm MCP full tools/list");
+      assertExactToolInventory(fullListed.tools, "npm package (full profile)");
+    } finally {
+      await fullClient.close().catch(() => undefined);
+    }
+    return { toolCount: defaultNames.length };
   } catch (error) {
     const detail = stderr.trim() ? `\npackaged server stderr:\n${stderr.trim()}` : "";
     throw new Error(`npm foreign-cwd package smoke failed: ${error instanceof Error ? error.message : String(error)}${detail}`, { cause: error });

@@ -24,6 +24,10 @@ export const CatalogListingInput = z.object({
     .describe("Re-list only these entries (from an earlier listing) to get fresh candidateIds without reading the whole catalog again."),
   language: z.string().min(1).max(100).optional(),
   assetKind: z.enum(["plot_template", "visual_reference"]).optional(),
+  includeDuplicates: z.boolean().optional()
+    .describe("Include Open Figure Modules entries whose templateId is already present in Local Published (default false)."),
+  includeAnalysisOnly: z.boolean().optional()
+    .describe("Include data-preparation/analysis-only modules that draw no figure (default false)."),
   limit: z.number().int().min(0).max(CATALOG_LISTING_MAX_LIMIT).optional().default(CATALOG_LISTING_DEFAULT_LIMIT)
     .describe("Entries per page; 0 returns only Provider counts and facets."),
   detail: z.enum(["compact", "full"]).optional().default("compact")
@@ -47,6 +51,10 @@ export interface CatalogListingSet {
   catalogRevision: string;
   candidates: TemplateCandidate[];
   sources: CatalogListingSource[];
+  /** Number of Open Figure Modules entries collapsed because Local Published already contains the same templateId. */
+  deduplicatedCount?: number;
+  /** Number of data-preparation/analysis-only entries hidden by default. */
+  excludedAnalysisCount?: number;
 }
 
 export type Facet = Array<{ value: string; count: number }>;
@@ -86,10 +94,93 @@ function oneLine(value: string) {
   return value.replace(/[\r\n\t|]+/gu, " ").replace(/\s+/gu, " ").trim();
 }
 
+const CATALOG_DISCLAIMER_CLAUSES: readonly RegExp[] = [
+  /(?:canonical\s+|本条目\s*)?preview(?:\.png)?\s*(?:由|是|为)\s*[^。；\n]*/giu,
+  /模板图为\s*organized\.[rR]\s*[^。；\n]*/gu,
+  /数据(?:和\s*p\s*值)?(?:为|由)[^。；\n]*/giu,
+  /[A-Za-z0-9_/]+\s*由\s*(?:runif|rnorm|rbinom|rpois|sample)\s*模拟[^。；\n]*/giu,
+  /示例用[^。；\n]*不是论文[^。；\n]*/gu,
+  /不是论文[^。；\n]*结果/gu,
+  /已用合成[^。；\n]*?在\s*R\s*[0-9.]+[^。；\n]*/gu,
+  /绘图层(?:按|已用)[^。；\n]*?(?:重建|渲染)[^。；\n]*/gu,
+  /作者原代码已在\s*R\s*[0-9.]+[^。；\n]*/gu,
+  /该结论只证明代码可执行[^。；\n]*/gu,
+  /本仓库用[^。；\n]*?验证[^。；\n]*/gu,
+  /不是\s*[^。；\n]*?\.(?:Rdata|rda|rds)\s*复现/giu,
+  /授权未知，?\s*仅\s*private_reference/giu,
+  /代码为线性脚本，?\s*无自定义函数/gu,
+  /图内固定\s*P\s*值仅为排版示例[^。；\n]*/giu,
+  /当前\s*Pixi\s*default\s*无[^。；\n]*/giu,
+  /示例[^。；\n]*?已从[^。；\n]*?拷入\s*data\/[^\s。；\n]*/giu,
+];
+
+function stripCatalogBoilerplate(raw: string): string {
+  let text = oneLine(markdownPlainText(raw));
+  for (const pattern of CATALOG_DISCLAIMER_CLAUSES) {
+    text = text.replace(pattern, " ");
+  }
+  return text
+    .replace(/(?:[。；;，,]\s*){2,}/gu, "。")
+    .replace(/^[。；;，,\s]+|[；;，,\s]+$/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function comparableHeading(value: string | undefined): string {
+  return (value ?? "").normalize("NFKC").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function isRedundantHeading(text: string, candidate: Pick<TemplateCandidate, "templateId" | "title" | "titleEn">): boolean {
+  const key = comparableHeading(text);
+  if (!key) return true;
+  return (
+    key === comparableHeading(candidate.title) ||
+    key === comparableHeading(candidate.titleEn) ||
+    key === comparableHeading(candidate.templateId)
+  );
+}
+
+function cleanVisualAnchor(candidate: Pick<TemplateCandidate, "visualProfile" | "plotFamily" | "title" | "titleEn" | "templateId">): string {
+  if (!candidate.visualProfile) return "";
+  let text = stripCatalogBoilerplate(candidate.visualProfile);
+  if (candidate.plotFamily) {
+    const escaped = candidate.plotFamily.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    text = text.replace(new RegExp(`^${escaped}\\s*[；;,:：\\-]?\\s*`, "iu"), "");
+  }
+  text = text
+    .replace(/^见\s*preview\.[a-z0-9]+$/giu, " ")
+    .replace(/见\s*preview\.[a-z0-9]+/giu, " ")
+    .replace(/保留来源的完整图形单位[^。；\n]*/gu, " ")
+    .replace(/多幅独立图分别保存[^。；\n]*/gu, " ")
+    .replace(/主预览为\s*[^\s。；\n]+/gu, " ")
+    .replace(/^参考\s+[^：:。；\n]{3,36}?\s*的\s*/gu, "")
+    .replace(/(?:[。；;，,]\s*){2,}/gu, "；")
+    .replace(/^[。；;，,\s]+|[。；;，,\s]+$/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!text || text.length < 4) return "";
+  if (comparableHeading(text) === comparableHeading(candidate.plotFamily) || isRedundantHeading(text, candidate)) {
+    return "";
+  }
+  return text;
+}
+
 export function catalogEntrySummary(candidate: TemplateCandidate, detail: CatalogListingDetail = "full") {
-  const text = oneLine(markdownPlainText(candidate.description || candidate.excerpt || ""));
   const max = SUMMARY_CHARS[detail];
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  const cleanedDescription = stripCatalogBoilerplate(candidate.description || "");
+  const questionAndApp = stripCatalogBoilerplate(
+    [candidate.scientificQuestion, candidate.application].filter(Boolean).join(" "),
+  );
+  let primary = !isRedundantHeading(cleanedDescription, candidate)
+    ? cleanedDescription
+    : !isRedundantHeading(questionAndApp, candidate)
+      ? questionAndApp
+      : stripCatalogBoilerplate(candidate.excerpt || "") || cleanedDescription || oneLine(markdownPlainText(candidate.description || candidate.excerpt || ""));
+  const visual = cleanVisualAnchor(candidate);
+  if (visual && !primary.includes(visual.slice(0, Math.min(8, visual.length))) && primary.length + 3 < max - 8) {
+    primary = primary ? `${primary}；${visual}` : visual;
+  }
+  return primary.length > max ? `${primary.slice(0, max)}…` : primary;
 }
 
 export function buildCatalogListing(set: CatalogListingSet, offset: number, limit: number, detail: CatalogListingDetail = "full") {
@@ -124,10 +215,15 @@ export function buildCatalogListing(set: CatalogListingSet, offset: number, limi
   };
   const facetLine = (name: string, values: Facet) =>
     `FACET ${name}: ${values.map(({ value, count }) => `${value}=${count}`).join(", ") || "(none)"}`;
+  const deduplicatedCount = set.deduplicatedCount ?? 0;
+  const excludedAnalysisCount = set.excludedAnalysisCount ?? 0;
   const lines = [
     `RESULT_SET_ID: ${set.resultSetId}`,
     `CATALOG_REVISION: ${set.catalogRevision}`,
     `PAGINATION: ${JSON.stringify({ total, offset, returned: entries.length, nextOffset })}`,
+    ...(deduplicatedCount > 0 || excludedAnalysisCount > 0
+      ? [`CURATION_FILTER: deduplicatedMirrorEntries=${deduplicatedCount}; excludedAnalysisOnlyEntries=${excludedAnalysisCount} (pass includeDuplicates:true or includeAnalysisOnly:true to include them)`]
+      : []),
     ...set.sources.map((source) =>
       `SOURCE ${source.providerId} (${source.sourceLabel}): ${source.matched} entries; health=${source.health}${source.errorCode ? `; ${source.errorCode}` : ""}`),
     facetLine("familyGroup", facets.familyGroup),
@@ -150,6 +246,8 @@ export function buildCatalogListing(set: CatalogListingSet, offset: number, limi
       offset,
       limit,
       nextOffset,
+      deduplicatedCount,
+      excludedAnalysisCount,
       sources: set.sources,
       facets,
       entries,
@@ -198,7 +296,7 @@ export function defineCatalogListing(operations: OperationRegistry, options: {
       const invalid = (message: string) =>
         terminal(outcome("failed", "catalog_listing_invalid_input", `Catalog listing failed: ${message}`));
       const offset = input.offset ?? 0;
-      if (input.resultSetId && (input.providerIds || input.plotFamily || input.familyGroup || input.domain || input.templates || input.language || input.assetKind)) {
+      if (input.resultSetId && (input.providerIds || input.plotFamily || input.familyGroup || input.domain || input.templates || input.language || input.assetKind || input.includeDuplicates !== undefined || input.includeAnalysisOnly !== undefined)) {
         return invalid("filters cannot change while continuing a listing; start a new listing without resultSetId.");
       }
       if (!input.resultSetId && offset !== 0) {

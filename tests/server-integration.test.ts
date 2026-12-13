@@ -163,7 +163,7 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
     );
 
     process.env.FIGURE_LIBRARY_DIR = libraryRoot;
-    const server = await createServer({ updateMonitor: createMcpUpdateMonitor({ noticesEnabled: false }) });
+    const server = await createServer({ toolProfile: "full", updateMonitor: createMcpUpdateMonitor({ noticesEnabled: false }) });
     // Simulate an Apps-capable Host such as Wisp. The iframe-level Host may
     // still omit serverTools, so updateModelContext must be able to hand the
     // selected candidate to the model-visible headless preview/confirm tools.
@@ -629,7 +629,7 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
         },
       });
       const describedLocalStructured = record(describedLocal.structuredContent);
-      assert.equal(describedLocalStructured.materializationProtocolVersion, 2);
+      assert.equal(describedLocalStructured.materializationProtocolVersion, 3);
       const describedReview = record(describedLocalStructured.review);
       assert.deepEqual(
         records(describedReview.warnings).map((warning) => warning.message),
@@ -655,6 +655,8 @@ test("standard server unifies Local Published and FigureYa while hiding Working/
         app: true,
         headless: true,
         receiptRequired: true,
+        planIncludesExactPreview: true,
+        directPlanSelectionBasis: ["user_selected", "delegated"],
         appPaginationTool: "figure_library_search_page",
         appExactPreviewTool: "figure_library_preview_exact",
         headlessExactPreviewTool: "figure_library_preview_exact_headless",

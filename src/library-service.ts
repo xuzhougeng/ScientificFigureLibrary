@@ -92,13 +92,14 @@ import {
 } from "./candidate-images.ts";
 import { prepareCandidateImages, prepareCandidatePage, registerTransport } from "./candidate-thumbnails.ts";
 import { closeTransportImagePool } from "./transport-image-pool.ts";
-import { describeMetadata, candidateMetadata } from "./service/metadata.ts";
+import { describeMetadata, candidateMetadata, catalogCandidateMetadata } from "./service/metadata.ts";
+import { formatCodeInspectionLines, inspectTemplateCode } from "./code-inspection.ts";
 import { defineCatalogListing, facet as facetCounts, type Facet } from "./catalog-listing.ts";
 import { candidateDomains, DOMAIN_IDS, type DomainId } from "./domains.ts";
 import { inPlotFamilyGroup, PLOT_FAMILY_GROUP_IDS, plotFamilyGroups, type PlotFamilyGroup } from "./plot-family-groups.ts";
 
 export { VERSION };
-export const MATERIALIZATION_PROTOCOL_VERSION = 2;
+export const MATERIALIZATION_PROTOCOL_VERSION = 3;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const RESOURCE_URI = `ui://figure-library/candidates-v${VERSION}.html`;
 const APP_HTML = path.resolve(import.meta.dirname, "mcp-app.html");
@@ -112,6 +113,30 @@ const ProviderSelectionInput = z.object({
   providerId: z.string().min(1).max(200),
   exactSelector: ExactSelectorSchema,
 });
+export const DescribeInput = ProviderSelectionInput.extend({
+  includeCode: z.boolean().optional().describe(
+    "Read-only fast-lane: include the exact revision's canonical plotting script text without writing files to disk.",
+  ),
+  includeInputs: z.boolean().optional().describe(
+    "Read-only fast-lane: include example input-table column names and first sample rows (defaults to true when includeCode is true).",
+  ),
+  allowNetwork: z.boolean().optional().describe(
+    "Allow fetching and SHA-256-verifying a commit-pinned FigureYa or Open Figure Module archive in memory when not cached in the local Source Pack (default false).",
+  ),
+});
+export const MetadataCatalogInput = z.object({
+  providerIds: z.array(z.string().min(1).max(200)).min(1).max(16).optional(),
+  familyGroup: z.enum(PLOT_FAMILY_GROUP_IDS).optional(),
+  domain: z.enum(DOMAIN_IDS).optional(),
+  plotFamily: z.string().min(1).max(200).optional(),
+  language: z.string().min(1).max(100).optional(),
+  assetKind: z.enum(["plot_template", "visual_reference"]).optional(),
+  offset: z.number().int().min(0).optional().default(0),
+  limit: z.number().int().min(0).max(100).optional().default(50),
+  detail: z.enum(["compact", "full"]).optional().default("compact"),
+  includeDuplicates: z.boolean().optional().default(false),
+  includeAnalysisOnly: z.boolean().optional(),
+}).strict();
 const SearchInput = z.object({
   resultSetId: z.string().min(1).max(256).optional().describe("Present the exact cached result set returned by an Open Figure PR Plan; keep its query, filters, providers and limit unchanged."),
   query: z.string().min(1).max(2_000),
@@ -127,6 +152,8 @@ const SearchInput = z.object({
     .min(1)
     .max(16)
     .optional(),
+  includeDuplicates: z.boolean().optional()
+    .describe("Include Open Figure Modules entries whose templateId is already present in Local Published (default false)."),
   limit: z.number().int().min(1).max(12).optional().default(6),
 });
 export const MetadataSearchInput = SearchInput.omit({ resultSetId: true }).strict();
@@ -291,10 +318,14 @@ type ParsedSearchInput = Omit<z.infer<typeof SearchInput>, "providerIds" | "resu
   domain?: DomainId;
   /** Catalog listing only: exact Provider-qualified template keys to re-list. */
   templateKeys?: string[];
+  /** Exclude data-preparation/analysis-only entries that draw no figure when false. */
+  includeAnalysisOnly?: boolean;
 };
 
 /** Provider IDs and template IDs never contain a space, so it is a safe separator. */
 const templateKey = (providerId: string, templateId: string) => `${providerId} ${templateId}`;
+const ANALYSIS_QUERY_PATTERN =
+  /\b(fpkm|tpm|count2|deseq2|limma|edger|combat|psm|geo2|reannotation|pubmed|viper|magic|ssea|ntppam|pmap|rmr|shiny)\b|(转换|批次效应|去批次|匹配|词频|重注释|数据下载)/iu;
 
 function searchQueryDigest(input: ParsedSearchInput) {
   return canonicalJsonSha256({
@@ -313,6 +344,8 @@ function searchQueryDigest(input: ParsedSearchInput) {
     ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
     ...(input.domain ? { domain: input.domain } : {}),
     ...(input.templateKeys ? { templateKeys: [...input.templateKeys].sort() } : {}),
+    ...(input.includeDuplicates ? { includeDuplicates: true } : {}),
+    ...(input.includeAnalysisOnly !== undefined ? { includeAnalysisOnly: input.includeAnalysisOnly } : {}),
   });
 }
 
@@ -383,6 +416,8 @@ interface SearchSessionState {
   facets: { familyGroup: Facet; domain: Facet };
   /** Created by figure_library_list_catalog; may be continued by offset. */
   catalogListing?: boolean;
+  deduplicatedCount?: number;
+  excludedAnalysisCount?: number;
 }
 
 export interface LibraryServiceOptions {
@@ -495,6 +530,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     sessionBoundImages: true,
     appOptional: true,
     materializationProtocolVersion: MATERIALIZATION_PROTOCOL_VERSION,
+    planIncludesExactPreview: true,
+    codeInspectionSupported: true,
     exactPreviewTool: "figure_library_preview_exact_headless",
     confirmSelectionTool: "figure_library_confirm_selection_headless",
     receiptRequired: true,
@@ -939,6 +976,35 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       const matching = new Set(annotations.entries.filter(entry => entry.tags.includes(options.customTag!)).map(customTagKey));
       for (const result of searched) result.candidates = result.candidates.filter(candidate => matching.has(customTagKey(candidate)));
     }
+    let deduplicatedCount = 0;
+    if (!parsedInput.includeDuplicates && !parsedInput.templateKeys && !options.favoriteSelector) {
+      const localEntry = searched.find(({ providerId }) => providerId === LOCAL_LIBRARY_PROVIDER_ID);
+      if (localEntry) {
+        const archivedSeries = await context.versionedLibrary.listSeries({ includeArchived: true }).catch(() => []);
+        const localTemplateIds = new Set([
+          ...localEntry.candidates.map((candidate) => candidate.templateId),
+          ...archivedSeries.filter((series) => series.status === "archived").map((series) => series.templateId),
+        ]);
+        if (localTemplateIds.size > 0) {
+          for (const result of searched) {
+            if (result.providerId === LOCAL_LIBRARY_PROVIDER_ID) continue;
+            const kind = registry.get(result.providerId).descriptor.kind;
+            if (kind !== "module-catalog") continue;
+            const before = result.candidates.length;
+            result.candidates = result.candidates.filter((candidate) => !localTemplateIds.has(candidate.templateId));
+            deduplicatedCount += before - result.candidates.length;
+          }
+        }
+      }
+    }
+    let excludedAnalysisCount = 0;
+    if (parsedInput.includeAnalysisOnly === false && !parsedInput.templateKeys && !options.favoriteSelector) {
+      for (const result of searched) {
+        const before = result.candidates.length;
+        result.candidates = result.candidates.filter((candidate) => candidate.templateKind !== "analysis");
+        excludedAnalysisCount += before - result.candidates.length;
+      }
+    }
     const unfiltered = searched.flatMap(({ candidates }) => candidates);
     const facets = {
       familyGroup: facetCounts(unfiltered, (candidate) => plotFamilyGroups(candidate)),
@@ -963,7 +1029,11 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     if (options.favoriteSelector && !matched.length) {
       throw new Error("收藏的精确版本暂不可用，来源可能已更新或停用。收藏记录已保留；可在图库中查找并收藏新版本。");
     }
-    const normalized = rankProviderCandidates(matched, registry.list(), request);
+    const ranked = rankProviderCandidates(matched, registry.list(), request);
+    const demoteAnalysis = !parsedInput.browse && !options.catalogListing && !ANALYSIS_QUERY_PATTERN.test(parsedInput.query);
+    const normalized = demoteAnalysis
+      ? [...ranked.filter((candidate) => candidate.templateKind !== "analysis"), ...ranked.filter((candidate) => candidate.templateKind === "analysis")]
+      : ranked;
     return {
       input: parsedInput,
       request,
@@ -971,6 +1041,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       providerMatches,
       providerFailures,
       facets,
+      deduplicatedCount,
+      excludedAnalysisCount,
       ...(options.catalogListing ? { catalogListing: true } : {}),
     };
   }
@@ -1025,6 +1097,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
           ...(input.domain ? { domain: input.domain } : {}),
           ...(input.templates ? { templateKeys: input.templates.map((item) => templateKey(item.providerId, item.templateId)) } : {}),
+          ...(input.includeDuplicates ? { includeDuplicates: true } : {}),
+          includeAnalysisOnly: input.includeAnalysisOnly ?? (input.templates !== undefined || input.familyGroup === "other"),
           language: input.language,
           assetKind: input.assetKind,
           providerIds: input.providerIds ?? registry.defaultProviderIds(),
@@ -1036,14 +1110,28 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         toolName: "figure_library_list_catalog",
         catalogListing: true,
       });
-      return { resultSetId, catalogRevision: state.catalogRevision, candidates: state.candidates, sources: catalogListingSources(state) };
+      return {
+        resultSetId,
+        catalogRevision: state.catalogRevision,
+        candidates: state.candidates,
+        sources: catalogListingSources(state),
+        deduplicatedCount: state.deduplicatedCount,
+        excludedAnalysisCount: state.excludedAnalysisCount,
+      };
     },
     continueListing: async (resultSetId) => {
       const { state } = await requireSearchState(resultSetId);
       if (!state.catalogListing) {
         throw new PreviewProtocolError("search_results_stale", "This resultSetId belongs to a search, not a catalog listing; use figure_library_search_page for it.");
       }
-      return { resultSetId, catalogRevision: state.catalogRevision, candidates: state.candidates, sources: catalogListingSources(state) };
+      return {
+        resultSetId,
+        catalogRevision: state.catalogRevision,
+        candidates: state.candidates,
+        sources: catalogListingSources(state),
+        deduplicatedCount: state.deduplicatedCount,
+        excludedAnalysisCount: state.excludedAnalysisCount,
+      };
     },
   });
 
@@ -1170,6 +1258,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     app: true,
     headless: true,
     receiptRequired: true,
+    planIncludesExactPreview: true,
+    directPlanSelectionBasis: ["user_selected", "delegated"] as const,
     appPaginationTool: "figure_library_search_page",
     appExactPreviewTool: "figure_library_preview_exact",
     headlessExactPreviewTool: "figure_library_preview_exact_headless",
@@ -1201,7 +1291,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
       throw new Error("Resolved selector differs from the requested provider revision");
     }
     const description = await adapter.describe(context, resolved, { metadataOnly });
-    return { exactSelector: raw, resolved, description };
+    return { context, exactSelector: raw, resolved, description };
   }
 
   operations.define(
@@ -1209,8 +1299,8 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
     {
       title: "Describe one provider-qualified exact template",
       description:
-        "Describe an exact Local Published release, bundled/personal public template, or commit-pinned FigureYa module. A bare templateId is deliberately insufficient.",
-      inputSchema: ProviderSelectionInput.shape,
+        "Describe an exact Local Published release, bundled/personal public template, or commit-pinned FigureYa module. Pass includeCode:true to read its canonical plotting script and example input-table columns directly without materializing files to disk. A bare templateId is deliberately insufficient.",
+      inputSchema: DescribeInput.shape,
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -1218,15 +1308,27 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
         openWorldHint: false,
       },
     },
-    async ({ providerId, exactSelector: raw }): Promise<CallToolResult> => {
+    async ({ providerId, exactSelector: raw, includeCode, includeInputs, allowNetwork }): Promise<CallToolResult> => {
       try {
-        const { exactSelector, description } = await describeExact(providerId, raw);
+        const { context, exactSelector, resolved, description } = await describeExact(providerId, raw);
+        const wantCode = includeCode === true;
+        const wantInputs = includeInputs ?? wantCode;
+        const codeInspection = wantCode || wantInputs
+          ? await inspectTemplateCode({
+              context,
+              resolved,
+              includeCode: wantCode,
+              includeInputs: wantInputs,
+              allowNetwork: allowNetwork === true,
+            })
+          : undefined;
         return terminal(
           outcome("ok", description.code, description.summary),
           {
             providerId,
             exactSelector,
             ...description.detail,
+            ...(codeInspection ? { codeInspection } : {}),
             materializationProtocolVersion: MATERIALIZATION_PROTOCOL_VERSION,
             previewConfirmationCapabilities,
             hostIntegrationCapabilities,
@@ -1236,6 +1338,7 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
             `PROVIDER_ID: ${providerId}`,
             `EXACT_SELECTOR: ${JSON.stringify(exactSelector)}`,
             ...description.lines,
+            ...(codeInspection ? formatCodeInspectionLines(codeInspection) : []),
           ],
         );
       } catch (error) {
@@ -2367,13 +2470,77 @@ export async function createLibraryService(options: LibraryServiceOptions = {}) 
           .map(({ providerId, sourceLabel, matched, health }) => ({ providerId, sourceLabel, matched, health }));
         return { query: input.query, total: snapshot.candidates.length, sources, candidates: snapshot.candidates.slice(0, input.limit).map(candidateMetadata) };
       }),
+      catalog: (raw: unknown) => operations.run(async () => {
+        const input = MetadataCatalogInput.parse(raw ?? {});
+        const providerIds = input.providerIds ?? registry.defaultProviderIds();
+        if (providerIds.some(id => !registry.list().some(descriptor => descriptor.providerId === id && descriptor.enabled !== false))) throw new Error("Unknown or disabled catalog Provider.");
+        const context = await currentProviderContext();
+        const catalogRevision = await registry.catalogRevision(providerIds, context);
+        const snapshot = await collectSearch({
+          parsedInput: {
+            query: "",
+            browse: true,
+            ...(input.familyGroup ? { familyGroup: input.familyGroup } : {}),
+            ...(input.domain ? { domain: input.domain } : {}),
+            ...(input.plotFamily ? { plotFamily: input.plotFamily } : {}),
+            ...(input.language ? { language: input.language } : {}),
+            ...(input.assetKind ? { assetKind: input.assetKind } : {}),
+            ...(input.includeDuplicates ? { includeDuplicates: true } : {}),
+            includeAnalysisOnly: input.includeAnalysisOnly ?? (input.familyGroup === "other"),
+            providerIds,
+            limit: Math.max(input.limit, 1),
+          },
+          explicitlySelected: input.providerIds !== undefined,
+          catalogListing: true,
+        }, context, true).catch(() => {
+          throw new Error("The selected Provider or Library metadata is unavailable. Check the local source state.");
+        });
+        if (input.offset > snapshot.candidates.length) {
+          throw new Error(`Offset ${input.offset} is beyond the ${snapshot.candidates.length} entries of this catalog listing.`);
+        }
+        const total = snapshot.candidates.length;
+        const page = snapshot.candidates.slice(input.offset, input.offset + input.limit);
+        const nextOffset = input.offset + page.length < total ? input.offset + page.length : null;
+        const sources = catalogListingSources(snapshot).filter(source => source.health !== "not_selected")
+          .map(({ providerId, sourceLabel, matched, health }) => ({ providerId, sourceLabel, matched, health }));
+        const facets = {
+          providerId: facetCounts(snapshot.candidates, (candidate) => candidate.providerId),
+          familyGroup: facetCounts(snapshot.candidates, (candidate) => plotFamilyGroups(candidate)),
+          domain: facetCounts(snapshot.candidates, (candidate) => candidateDomains(candidate)),
+          language: facetCounts(snapshot.candidates, (candidate) => candidate.language || "unknown"),
+        };
+        return {
+          catalogRevision,
+          total,
+          offset: input.offset,
+          limit: input.limit,
+          nextOffset,
+          deduplicatedCount: snapshot.deduplicatedCount ?? 0,
+          excludedAnalysisCount: snapshot.excludedAnalysisCount ?? 0,
+          sources,
+          facets,
+          entries: page.map((candidate) => catalogCandidateMetadata(candidate, input.detail)),
+        };
+      }),
       describe: (raw: unknown) => operations.run(async () => {
-        const { providerId, exactSelector } = ProviderSelectionInput.strict().parse(raw);
+        const { providerId, exactSelector, includeCode, includeInputs, allowNetwork } = DescribeInput.strict().parse(raw);
         if (providerId !== exactSelector.providerId) throw new Error("providerId does not match exactSelector.providerId");
         try {
           if (!registry.list().some(source => source.providerId === providerId && source.enabled !== false)) throw new Error("Provider unavailable");
-          const { resolved, description } = await describeExact(providerId, exactSelector, true);
-          return describeMetadata(resolved, description, registry.get(providerId).descriptor.sourceLabel);
+          if (allowNetwork) await loadNetworkAccess();
+          const { context, resolved, description } = await describeExact(providerId, exactSelector, true);
+          const wantCode = includeCode === true;
+          const wantInputs = includeInputs ?? wantCode;
+          const codeInspection = wantCode || wantInputs
+            ? await inspectTemplateCode({
+                context,
+                resolved,
+                includeCode: wantCode,
+                includeInputs: wantInputs,
+                allowNetwork: allowNetwork === true,
+              })
+            : undefined;
+          return describeMetadata(resolved, description, registry.get(providerId).descriptor.sourceLabel, codeInspection);
         } catch {
           throw new Error("The exact reference is unavailable or no longer matches the selected Provider. No newer or similarly named asset was substituted.");
         }

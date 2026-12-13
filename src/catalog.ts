@@ -77,8 +77,29 @@ function previewMediaType(file: string) {
   return undefined;
 }
 
+export function figureYaDisplayTitle(module: Pick<FigureYaModule, "moduleId" | "title">): string {
+  const raw = module.title.trim();
+  if (!raw || raw.toLocaleLowerCase("en-US") === "index") return module.moduleId;
+  return raw.replace(/^FIgureYa(?=\d)/u, "FigureYa");
+}
+
+export function figureYaDisplayDescription(module: Pick<FigureYaModule, "moduleId" | "requirement" | "application" | "inputSummary" | "fullText">): string {
+  const requirement = module.requirement.trim();
+  if (requirement) return module.requirement;
+  const application = module.application.trim();
+  if (application) return application;
+  const inputSummary = module.inputSummary.trim();
+  if (inputSummary) return inputSummary;
+  const line = module.fullText
+    .split(/\r?\n/u)
+    .map((item) => item.replace(/^[#>*\-\s]+/u, "").trim())
+    .find((item) => item.length > 6 && item !== module.moduleId && !/^title\s*:/iu.test(item));
+  return line ?? "";
+}
+
 function excerpt(module: FigureYaModule, terms: string[]): string {
-  if (!terms.length) return module.requirement.slice(0, 420);
+  const fallback = figureYaDisplayDescription(module).slice(0, 420);
+  if (!terms.length) return fallback;
   const text = module.fullText;
   const lower = normalizeSearchText(text);
   let matchIndex = -1;
@@ -86,7 +107,7 @@ function excerpt(module: FigureYaModule, terms: string[]): string {
     const index = lower.indexOf(term);
     if (index >= 0 && (matchIndex < 0 || index < matchIndex)) matchIndex = index;
   }
-  if (matchIndex < 0) return module.requirement.slice(0, 420);
+  if (matchIndex < 0) return fallback;
   const start = Math.max(0, matchIndex - 120);
   const end = Math.min(text.length, matchIndex + 320);
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
@@ -410,8 +431,8 @@ export class CatalogIndex {
     const taxonomy = this.taxonomy.get(module.moduleId);
     const document = compileSearchDocument({
       templateId: module.moduleId,
-      title: module.title,
-      description: module.requirement,
+      title: figureYaDisplayTitle(module),
+      description: figureYaDisplayDescription(module),
       application: module.application,
       dataProfile: module.inputSummary,
       inputFiles: module.inputFiles,
@@ -472,14 +493,14 @@ export class CatalogIndex {
           providerId: FIGUREYA_PROVIDER_ID,
           exactSelector,
           sourceLabel: "FigureYa",
-          title: module.title,
+          title: figureYaDisplayTitle(module),
           retrievalScore: request.browse ? 1 : evidence.score,
           ...(evidence.matchEvidence ? { matchEvidence: evidence.matchEvidence } : {}),
           matchedTerms: request.browse ? [] : evidence.matchedTerms.slice(0, 12),
           reasons: request.browse ? ["图库浏览"] : evidence.reasons,
           warnings,
           excerpt: excerpt(module, evidence.matchedTerms),
-          description: module.requirement,
+          description: figureYaDisplayDescription(module),
           application: module.application,
           dataProfile: module.inputSummary,
           inputFiles: module.inputFiles,

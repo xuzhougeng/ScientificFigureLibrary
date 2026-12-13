@@ -40,6 +40,11 @@ import {
 } from "./preview-confirmation.ts";
 import { loadProviderPreview } from "./preview-service.ts";
 import {
+  prepareTransportImage,
+  SINGLE_PREVIEW_JSON_SLACK_BYTES,
+  SINGLE_PREVIEW_MAX_DATA_URL_BYTES,
+} from "./transport-image.ts";
+import {
   assertLibraryOperationContext,
   readLibraryRootMarker,
   type LibraryOperationContext,
@@ -65,13 +70,21 @@ interface MaterializationPlan {
   target: string;
   sourcePackDir?: string;
   allowNetwork: boolean;
-  previewConfirmation: {
-    protocolVersion: 2;
-    confirmationMode: "app" | "headless" | "local";
-    resultSetId: string;
-    previewSha256: string;
-    receiptDigest: string;
-  };
+  previewConfirmation:
+    | {
+        protocolVersion: 2;
+        confirmationMode: "app" | "headless" | "local";
+        resultSetId: string;
+        previewSha256: string;
+        receiptDigest: string;
+      }
+    | {
+        protocolVersion: 3;
+        confirmationMode: "headless";
+        selectionBasis: "user_selected" | "delegated";
+        resultSetId: string;
+        previewSha256: string;
+      };
   expectedTargetState: "missing";
   createdAt: string;
   planDigest: string;
@@ -1147,12 +1160,18 @@ async function persistAuthoritativeReceipt(input: {
 
 const ExactSelectorSchema = z
   .record(z.string(), z.unknown())
-  .describe("Provider-qualified exact selector returned by figure_library_search.");
+  .describe("Provider-qualified exact selector returned by figure_library_search or figure_library_list_catalog.");
 const PlanInput = z.object({
   providerId: z.string().min(1).max(200),
   exactSelector: ExactSelectorSchema,
   previewReceipt: z.string().min(1).max(256).optional().describe(
-    "Required one-time receipt returned by figure_library_confirm_selection or figure_library_confirm_selection_headless.",
+    "One-time receipt returned by figure_library_confirm_selection or figure_library_confirm_selection_headless. Optional when resultSetId and selectionBasis are provided.",
+  ),
+  resultSetId: z.string().min(1).max(256).optional().describe(
+    "Active search or list_catalog resultSetId for direct 4-step headless planning; returns the exact preview image together with the plan.",
+  ),
+  selectionBasis: z.enum(["user_selected", "delegated"]).optional().describe(
+    "Required with resultSetId when planning without previewReceipt: 'user_selected' after user choice, or 'delegated' when the user explicitly asked the Agent to choose.",
   ),
   destination: z.string().min(1).max(4_000),
   sourcePackDir: z.string().min(1).max(4_000).optional(),
@@ -1207,7 +1226,7 @@ export function defineMaterializationOperations(options: {
     {
       title: "Plan exact template materialization",
       description:
-        "Require a one-time confirmed exact preview receipt, then resolve the provider-qualified selector and check the destination without writing files.",
+        "Plan exact template materialization without writing files. Accepts either (a) resultSetId + selectionBasis ('user_selected' | 'delegated') to resolve and return the exact preview image together with the plan in 4 steps, or (b) a one-time previewReceipt from App/local/legacy confirmation.",
       inputSchema: PlanInput.shape,
       annotations: {
         readOnlyHint: true,
@@ -1227,12 +1246,19 @@ export function defineMaterializationOperations(options: {
         providerId: input.providerId,
       });
       try {
-        if (!input.previewReceipt) {
+        const hasReceipt = Boolean(input.previewReceipt);
+        const hasDirectSelection = !hasReceipt && Boolean(input.resultSetId && input.selectionBasis);
+        const hasPartialDirectSelection = !hasReceipt && Boolean(input.resultSetId) !== Boolean(input.selectionBasis);
+        if ((hasReceipt && input.selectionBasis) || hasPartialDirectSelection || (!hasReceipt && !hasDirectSelection)) {
           return reply(
             envelope(
               "blocked",
               "preview_required",
-              "A confirmed exact preview receipt is required before materialization can be planned.",
+              hasPartialDirectSelection
+                ? "Direct headless planning requires both resultSetId and selectionBasis ('user_selected' or 'delegated'); otherwise supply previewReceipt."
+                : hasReceipt
+                  ? "Supply either previewReceipt or selectionBasis, not both."
+                  : "Supply resultSetId + selectionBasis ('user_selected' or 'delegated') for 4-step planning with inline exact preview, or supply a confirmed previewReceipt.",
               "preview_selected_candidate",
             ),
           );
@@ -1272,29 +1298,90 @@ export function defineMaterializationOperations(options: {
           libraryId: marker.libraryId,
           configRevision: context.snapshot.configRevision,
         };
-        const pendingReceipt = previewConfirmations.getReceipt(input.previewReceipt);
-        const resultSet = previewConfirmations.getResultSet(pendingReceipt.resultSetId);
-        const catalogRevision = await registry.catalogRevision(
-          resultSet.providerIds,
-          providerContext,
-        );
-        const currentPreview = await loadProviderPreview({
-          allowDownload: false,
-          context,
-          index,
-          providerId: input.providerId,
-          exactSelector,
-          registry,
-          moduleCatalogs,
-        });
-        const confirmedPreview = previewConfirmations.requireReceipt({
-          previewReceipt: input.previewReceipt,
-          providerId: input.providerId,
-          exactSelector,
-          previewSha256: currentPreview.sha256,
-          catalogRevision,
-          libraryBindingDigest: libraryBindingDigest(context),
-        });
+        const selectorDigest = canonicalJsonSha256(exactSelector);
+        const bindingDigest = libraryBindingDigest(context);
+        let catalogRevision: string;
+        let previewConfirmation: MaterializationPlan["previewConfirmation"];
+        let directPreviewBlock: { type: "image"; data: string; mimeType: "image/png" | "image/jpeg" | "image/webp" } | undefined;
+
+        if (input.previewReceipt) {
+          const pendingReceipt = previewConfirmations.getReceipt(input.previewReceipt);
+          if (input.resultSetId && pendingReceipt.resultSetId !== input.resultSetId) {
+            throw new PreviewProtocolError(
+              "preview_receipt_mismatch",
+              "The preview confirmation receipt belongs to a different result set.",
+            );
+          }
+          const resultSet = previewConfirmations.getResultSet(pendingReceipt.resultSetId);
+          catalogRevision = await registry.catalogRevision(resultSet.providerIds, providerContext);
+          const currentPreview = await loadProviderPreview({
+            allowDownload: false,
+            context,
+            index,
+            providerId: input.providerId,
+            exactSelector,
+            registry,
+            moduleCatalogs,
+          });
+          const confirmedPreview = previewConfirmations.requireReceipt({
+            previewReceipt: input.previewReceipt,
+            providerId: input.providerId,
+            exactSelector,
+            previewSha256: currentPreview.sha256,
+            catalogRevision,
+            libraryBindingDigest: bindingDigest,
+          });
+          previewConfirmation = {
+            protocolVersion: 2 as const,
+            confirmationMode: confirmedPreview.confirmationMode,
+            resultSetId: confirmedPreview.resultSetId,
+            previewSha256: confirmedPreview.previewSha256,
+            receiptDigest: canonicalJsonSha256(input.previewReceipt),
+          };
+        } else {
+          const resultSet = previewConfirmations.getResultSet(input.resultSetId!);
+          catalogRevision = await registry.catalogRevision(resultSet.providerIds, providerContext);
+          previewConfirmations.assertResultSetCandidate({
+            resultSetId: input.resultSetId!,
+            providerId: input.providerId,
+            exactSelectorDigest: selectorDigest,
+            catalogRevision,
+            libraryBindingDigest: bindingDigest,
+          });
+          const currentPreview = await loadProviderPreview({
+            allowDownload: true,
+            context,
+            index,
+            providerId: input.providerId,
+            exactSelector,
+            registry,
+            moduleCatalogs,
+          });
+          const transport = await prepareTransportImage({
+            sourceBytes: currentPreview.bytes,
+            sourceMime: currentPreview.mimeType,
+            sourceSha256: currentPreview.sha256,
+            purpose: "ExactPreview",
+            maxDataUrlBytes: SINGLE_PREVIEW_MAX_DATA_URL_BYTES - SINGLE_PREVIEW_JSON_SLACK_BYTES,
+            libraryRoot: context.snapshot.root,
+          });
+          if (!transport.ok) {
+            throw new Error(`preview_unavailable: transport adaptation failed (${transport.reason})`);
+          }
+          directPreviewBlock = {
+            type: "image",
+            data: Buffer.from(transport.transportBytes).toString("base64"),
+            mimeType: transport.transportMime,
+          };
+          previewConfirmation = {
+            protocolVersion: 3 as const,
+            confirmationMode: "headless" as const,
+            selectionBasis: input.selectionBasis!,
+            resultSetId: input.resultSetId!,
+            previewSha256: currentPreview.sha256,
+          };
+        }
+
         const destination = path.resolve(input.destination);
         const target = path.join(destination, templateId);
         if (!(await targetMissing(target))) throw new Error(`target already exists: ${target}`);
@@ -1311,13 +1398,7 @@ export function defineMaterializationOperations(options: {
           target,
           ...(effectiveSourcePackDir ? { sourcePackDir: effectiveSourcePackDir } : {}),
           allowNetwork: input.allowNetwork,
-          previewConfirmation: {
-            protocolVersion: 2 as const,
-            confirmationMode: confirmedPreview.confirmationMode,
-            resultSetId: confirmedPreview.resultSetId,
-            previewSha256: confirmedPreview.previewSha256,
-            receiptDigest: canonicalJsonSha256(input.previewReceipt),
-          },
+          previewConfirmation,
           expectedTargetState: "missing" as const,
           createdAt: new Date().toISOString(),
           written: false as const,
@@ -1327,25 +1408,25 @@ export function defineMaterializationOperations(options: {
           planDigest: canonicalJsonSha256(withoutDigest),
         };
         prune();
-        previewConfirmations.consumeReceipt(input.previewReceipt);
+        if (input.previewReceipt) previewConfirmations.consumeReceipt(input.previewReceipt);
         plans.set(plan.planDigest, { plan, expiresAt: Date.now() + PLAN_TTL_MS });
         await diagnostics?.record({
           event: "materialize.plan_created",
           correlationId,
-          resultSetId: confirmedPreview.resultSetId,
+          resultSetId: previewConfirmation.resultSetId,
           toolName: "figure_library_plan_materialize",
           invocationSource: "agent",
           providerId: input.providerId,
-          selectorDigest: canonicalJsonSha256(exactSelector),
+          selectorDigest,
           durationMs: performance.now() - operationStartedAt,
           catalogRevision,
-          libraryRevision: libraryBindingDigest(context),
+          libraryRevision: bindingDigest,
         });
-        return reply(
+        const plannedReply = reply(
           envelope(
             "needs_user_confirmation",
             "materialization_plan_ready",
-            `No files were written. Review exact provider, selector, destination, and acquisition policy for ${templateId}.`,
+            `No files were written. Review exact preview, provider, selector, destination, and acquisition policy for ${templateId}.`,
             "apply_confirmed_plan",
           ),
           { plan },
@@ -1359,9 +1440,13 @@ export function defineMaterializationOperations(options: {
             `ALLOW_NETWORK: ${plan.allowNetwork}`,
             `SOURCE_PACK_DIR: ${plan.sourcePackDir ?? "none"}`,
             `PREVIEW_CONFIRMATION_MODE: ${plan.previewConfirmation.confirmationMode}`,
+            ...("selectionBasis" in plan.previewConfirmation ? [`SELECTION_BASIS: ${plan.previewConfirmation.selectionBasis}`] : []),
             `PREVIEW_SHA256: ${plan.previewConfirmation.previewSha256}`,
           ],
         );
+        return directPreviewBlock
+          ? { ...plannedReply, content: [...plannedReply.content, directPreviewBlock] }
+          : plannedReply;
       } catch (error) {
         await diagnostics?.record({
           level: "error",

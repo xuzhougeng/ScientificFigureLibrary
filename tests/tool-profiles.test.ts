@@ -7,15 +7,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DefaultProviderRegistry, FigureYaProviderAdapter, LocalPublishedProviderAdapter } from "../src/provider-registry.ts";
 import { createServer } from "../src/server.ts";
-import { includesTool, PROFILE_TOOL_NAMES, resolveToolProfile, TOOL_PROFILE_ENV, type ToolProfile } from "../src/tool-profiles.ts";
+import { DEFAULT_TOOL_PROFILE, includesTool, PROFILE_TOOL_NAMES, resolveToolProfile, TOOL_PROFILE_ENV, type ToolProfile } from "../src/tool-profiles.ts";
 // @ts-expect-error Release tooling is plain JavaScript.
-import { STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
+import { DEFAULT_USE_TOOL_NAMES, STANDARD_TOOL_NAMES } from "../scripts/standard-tool-inventory.mjs";
 
 const standard = new Set<string>(STANDARD_TOOL_NAMES);
 
-test("tool profile resolution defaults to full and rejects unknown values", () => {
-  assert.equal(resolveToolProfile({}), "full");
-  assert.equal(resolveToolProfile({ [TOOL_PROFILE_ENV]: " " }), "full");
+test("tool profile resolution defaults to lightweight use and rejects unknown values", () => {
+  assert.equal(DEFAULT_TOOL_PROFILE, "use");
+  assert.equal(resolveToolProfile({}), "use");
+  assert.equal(resolveToolProfile({ [TOOL_PROFILE_ENV]: " " }), "use");
+  assert.deepEqual([...PROFILE_TOOL_NAMES.use].sort(), [...DEFAULT_USE_TOOL_NAMES]);
   for (const value of ["use", "author", "full"]) assert.equal(resolveToolProfile({ [TOOL_PROFILE_ENV]: value }), value);
   assert.throws(() => resolveToolProfile({ [TOOL_PROFILE_ENV]: "minimal" }), /SFL_TOOL_PROFILE must be one of use, author, full/u);
   assert.equal(includesTool("full", "figure_library_tool_added_later"), true);

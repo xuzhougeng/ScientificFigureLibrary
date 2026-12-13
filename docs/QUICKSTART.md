@@ -72,18 +72,19 @@ npm install --prefix "$prefix" --no-save "$tgz"
 "$prefix/node_modules/.bin/sfl" --help
 ```
 
-Verify that help lists **search**, **describe** and **session**. The v0.10.0
-release and earlier did not include them. With no subcommand the executable
-starts stdio MCP and waits for a host; `--local` still starts the local client.
+Verify that help lists **catalog**, **search**, **describe** and **session**. The v0.10.0
+release and earlier did not include shell subcommands. With no subcommand the executable
+starts stdio MCP (`use` tool profile by default) and waits for a host; `--local` still starts the local client.
 These install commands use a private prefix so they don't replace another
 host's global executable.
 
-**Search, then describe.** A successful command writes one UTF-8 JSON document
-to stdout by default (`--json` is optional). `figure-library.cli.search.v1`
-contains `query`, `total`, `candidates` and `sources`. Each candidate has
-`title`, `templateId`, `sourceLabel` and a `ref` with **both** `providerId`
-and `exactSelector`; when available, `matchEvidence` explains why it matched.
-Pass just the `ref` to describe, **not** the whole candidate or result.
+**Catalog or search, then describe (optionally `--include-code`).** A successful command writes one UTF-8 JSON document
+to stdout by default (`--json` is optional). `sfl catalog` (`figure-library.cli.catalog.v1`)
+lists Provider counts, `familyGroup`/`domain`/`language` facets and compact entries
+with each entry's complete `ref`; `sfl search` (`figure-library.cli.search.v1`)
+contains `query`, `total`, `candidates` and `sources`. Pass just the `ref` to
+`describe` (add `--include-code` to read the canonical script and input-table
+headers directly in memory without writing files), **not** the whole candidate or result.
 
 ```powershell
 # PowerShell 7, using the installed $sfl above. Set native output and stdin

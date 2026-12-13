@@ -912,8 +912,8 @@ export class ModuleCatalogIndex {
       codeFiles: module.codeFiles,
       packages: module.packages,
       tags: module.tags,
-      familyGroups: plotFamilyGroups({ plotFamily: module.plotFamily, templateId: module.moduleId, titleEn: module.titleEn }),
-      domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags]),
+      familyGroups: plotFamilyGroups({ plotFamily: module.plotFamily, templateId: module.moduleId, title: module.title, titleEn: module.titleEn }),
+      domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags, module.title]),
     });
     this.documents.set(module.moduleId, document);
     return document;
@@ -1025,7 +1025,8 @@ export class ModuleCatalogIndex {
           assetKind: "plot_template" as const,
           language: module.language,
           plotFamily: module.plotFamily,
-          domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags]),
+          familyGroups: plotFamilyGroups({ plotFamily: module.plotFamily, templateId: module.moduleId, title: module.title, titleEn: module.titleEn }),
+          domains: domainsFromKeywords([module.moduleId, module.plotFamily, ...module.tags, module.title]),
           reviewStatus: "not_reviewed" as const,
           codeStatus: (module.codeFiles.length ? "provided" : "none") as "provided" | "none",
           executionStatus: "not_run" as const,

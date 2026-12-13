@@ -1,7 +1,6 @@
 # 设计提案：精简"使用模板"的材料化步骤
 
-> 状态：**提案，未实现**。本文只描述设计和取舍，待维护者确认后再改代码与 [PROTOCOL](PROTOCOL.md)。
-> 范围：仅限把已发布模板材料化到用户项目的**使用路径**。复刻、录入并发布到 Local Published 的链路（`plan/apply_working_revision`、`plan/apply_publish` 等）**完全不变**。
+> 状态：**已实现方案 B（协议 v3），保留 v2 `previewReceipt` 兼容**。另在 `figure_library_describe` / `sfl describe` 提供 `includeCode: true` 只读读码与输入表头速览快车道。复刻、录入并发布到 Local Published 的链路（`plan/apply_working_revision`、`plan/apply_publish` 等）**完全不变**。
 
 ## 1. 问题
 

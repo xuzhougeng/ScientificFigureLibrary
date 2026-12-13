@@ -47,34 +47,66 @@ export const PLOT_FAMILY_GROUP_IDS = PLOT_FAMILY_GROUPS.map((group) => group.id)
 // Ordered: the first match wins, so specific forms precede generic ones
 // (ridgeline_heatmap is a distribution, enrichment_bar is enrichment).
 const RULES: Array<[Exclude<PlotFamilyGroup, "other" | "unclassified">, RegExp]> = [
-  ["embedding", /\b(umap|tsne|t sne|pca|embedding|dimensionality)\b/u],
+  ["embedding", /\b(umap|tsne|t sne|pca|pcoa|nmds|rda|cca|ordination|triplot|biplot|embedding|dimensionality)\b/u],
   ["volcano", /\bvolcano\b/u],
-  ["set_overlap", /\b(venn|upset)\b/u],
-  ["flow", /\b(sankey|alluvial)\b/u],
+  ["set_overlap", /\b(set overlap|venn|upset)\b/u],
+  ["flow", /\b(flow|sankey|alluvial)\b/u],
   ["tree", /\b(ggtree|phylo\w*|tree|dendrogram|hierarch\w*|sunburst)\b/u],
-  ["genome", /\b(manhattan|ideogram|chromosome\w*|oncoplot|waterfall|mut\w*)\b/u],
-  ["survival", /\b(survival|surv|km|kaplan|prognos\w*|risk|nomogram)\b/u],
-  ["roc", /\b(roc|auc)\b/u],
+  ["genome", /\b(genome|manhattan|ideogram|chromosome\w*|genom\w*|locus|synteny|karyotype|oncoplot|oncoprint|waterfall|mut\w*)\b/u],
+  ["survival", /\b(survival|surv|km|kaplan|prognos\w*|risk|nomogram|cox|hazard|rcs|splines?)\b/u],
+  ["roc", /\b(roc|auc|calibration|dca)\b/u],
   ["forest", /\bforest\b/u],
-  ["timeline", /\b(gantt|swimmer\w*|timeline)\b/u],
-  ["dot_range", /\b(dumbbell|lollipop)\b/u],
+  ["timeline", /\b(Gantt|gantt|swimmer\w*|timeline)\b/u],
+  ["dot_range", /\b(dot range|dumbbell|lollipop)\b/u],
   ["radar", /\bradar\b/u],
   ["distribution", /\b(ridgeline|ridge|density|histogram|distribution|raincloud|raindrop)\b/u],
-  ["proportion", /\b(polar|rose|pie|stacked|percent|proportion|area|mosaic\w*)\b/u],
-  ["heatmap", /\b(heatmap|heatmaps|matrix)\b/u],
+  ["proportion", /\b(polar|rose|pie|stacked|percent|proportion|area|mosaic\w*|ternary)\b/u],
+  ["heatmap", /\b(heatmap|heatmaps|clustermap|matrix)\b/u],
   ["enrichment", /\b(enrichment|enrich|gsea|gsva|nes|kegg|go)\b/u],
-  ["correlation", /\b(correlation|corr\w*|mantel)\b/u],
+  ["correlation", /\b(correlation|corr\w*|correlogram|clustermap|mantel)\b/u],
   ["network", /\b(network|interaction|chord)\b/u],
   ["circular", /\b(circos|circular|radial|circle)\b/u],
   ["violin", /\bviolin\b/u],
   ["boxplot", /\b(boxplot|box)\b/u],
-  ["bubble", /\b(bubble|dotplot)\b/u],
+  ["bubble", /\b(bubble|bubbles|dotplot|beeswarm\w*|quasirandom)\b/u],
   ["bar", /\b(bar|barplot|barchart)\b/u],
-  ["scatter", /\b(scatter|scatterplot)\b/u],
+  ["scatter", /\b(scatter|scatterplot|whittaker|biome)\b/u],
   ["line", /\bline\b/u],
   ["table", /\btable\b/u],
   ["combo", /\b(combo|combination|multipanel)\b/u],
 ];
+
+const CJK_RULES: Array<[Exclude<PlotFamilyGroup, "other" | "unclassified">, RegExp]> = [
+  ["embedding", /(降维|主成分|三序图|约束排序)/u],
+  ["volcano", /火山图/u],
+  ["set_overlap", /(韦恩图|维恩图|交集图)/u],
+  ["flow", /(桑基图|冲积图|冲击图)/u],
+  ["tree", /(进化树|系统发育树|树状图|聚类树|旭日图)/u],
+  ["genome", /(曼哈顿图|瀑布图|突变景观|基因组覆盖|调控轨道)/u],
+  ["survival", /(生存曲线|生存分析|列线图|诺莫图|立方样条)/u],
+  ["roc", /(校准曲线|决策曲线)/u],
+  ["forest", /森林图/u],
+  ["timeline", /(甘特图|泳道图|游泳图)/u],
+  ["dot_range", /(棒棒糖图|棒棒图|哑铃图)/u],
+  ["radar", /(雷达图|蜘蛛图)/u],
+  ["distribution", /(山峦图|山脊图|峰峦图|云雨图|直方图|密度图)/u],
+  ["proportion", /(饼图|玫瑰图|南丁格尔|堆积柱|百分比柱|比例图|构成图|三元图)/u],
+  ["heatmap", /热图/u],
+  ["enrichment", /(富集|彗星图)/u],
+  ["correlation", /相关性/u],
+  ["network", /(网络图|互作网络|弦图|细胞通讯)/u],
+  ["circular", /(环形图|环状|圈图)/u],
+  ["violin", /(小提琴图|提琴图)/u],
+  ["boxplot", /(箱线图|箱图|盒须图)/u],
+  ["bubble", /(气泡图|气泡矩阵|点图|蜂群图)/u],
+  ["bar", /(柱状图|条形图|柱形图)/u],
+  ["scatter", /散点图/u],
+  ["line", /折线图/u],
+  ["table", /(三线表|表格)/u],
+  ["combo", /组合图/u],
+];
+
+const BROAD_GROUPS = new Set<PlotFamilyGroup>(["scatter", "bar", "line", "combo"]);
 
 /** Split camelCase, digits and separators so `FigureYa102multipanelROC` yields `figure ya 102 multipanel roc`. */
 export function familyWords(value: string) {
@@ -89,8 +121,10 @@ export function familyWords(value: string) {
 
 function matchGroups(value: string): PlotFamilyGroup[] {
   const words = familyWords(value);
-  if (!words) return [];
-  return RULES.filter(([, pattern]) => pattern.test(words)).map(([group]) => group);
+  const ascii = words ? RULES.filter(([, pattern]) => pattern.test(words)).map(([group]) => group) : [];
+  if (ascii.length) return ascii;
+  if (!/[\p{Script=Han}]/u.test(value)) return [];
+  return CJK_RULES.filter(([, pattern]) => pattern.test(value)).map(([group]) => group);
 }
 
 const KNOWN_GROUPS = new Set<string>(PLOT_FAMILY_GROUP_IDS);
@@ -102,6 +136,7 @@ export function isPlotFamilyGroup(value: unknown): value is PlotFamilyGroup {
 export interface PlotFamilyGroupSource {
   plotFamily?: string;
   templateId?: string;
+  title?: string;
   titleEn?: string;
   /** Explicit groups from Provider metadata or a curated taxonomy; they win over every rule. */
   familyGroups?: readonly string[];
@@ -110,15 +145,23 @@ export interface PlotFamilyGroupSource {
 /**
  * Every group a template belongs to, primary first. Explicit `familyGroups`
  * are authoritative. Otherwise the stored `plotFamily` is matched against the
- * rules; when that is empty or only a domain label (for example FigureYa's
- * `single-cell`), hints in the template ID and English title are used.
+ * rules; when that is empty, only a domain label (for example FigureYa's
+ * `single-cell`), or only a broad container form (`scatter`/`bar`/`line`/`combo`)
+ * while the template ID or title names a specific chart type (for example a
+ * volcano plot or UMAP imported from a scatter album), hints refine the result.
  */
 export function plotFamilyGroups(candidate: PlotFamilyGroupSource): PlotFamilyGroup[] {
   const explicit = [...new Set((candidate.familyGroups ?? []).filter(isPlotFamilyGroup))];
   if (explicit.length) return explicit;
   const fromFamily = matchGroups(candidate.plotFamily ?? "");
-  if (fromFamily.length) return fromFamily;
-  const fromHints = matchGroups(`${candidate.templateId ?? ""} ${candidate.titleEn ?? ""}`);
+  const hintText = `${candidate.templateId ?? ""} ${candidate.titleEn ?? ""} ${candidate.title ?? ""}`.trim();
+  if (fromFamily.length) {
+    if (!hintText || fromFamily.some((group) => !BROAD_GROUPS.has(group))) return fromFamily;
+    const fromHints = matchGroups(hintText);
+    const specificHints = fromHints.filter((group) => !BROAD_GROUPS.has(group));
+    return specificHints.length ? [...new Set([...specificHints, ...fromHints, ...fromFamily])] : fromFamily;
+  }
+  const fromHints = matchGroups(hintText);
   if (fromHints.length) return fromHints;
   return [candidate.plotFamily?.trim() ? "other" : "unclassified"];
 }

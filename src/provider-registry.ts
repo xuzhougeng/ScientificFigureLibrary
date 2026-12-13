@@ -4,7 +4,7 @@ import { sameNativeTarget } from "./native-target.ts";
 import { resolveFigureDescription } from "./figure-description.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CatalogIndex } from "./catalog.ts";
+import { figureYaDisplayDescription, figureYaDisplayTitle, type CatalogIndex } from "./catalog.ts";
 import { domainsFromKeywords } from "./domains.ts";
 import { plotFamilyGroups } from "./plot-family-groups.ts";
 import { ModuleCatalogIndex } from "./module-catalog.ts";
@@ -306,6 +306,21 @@ function matchesLocalFilters(
   return true;
 }
 
+const OPAQUE_LOCAL_TEMPLATE_ID = /^template-[0-9a-f]{8}-[0-9a-f]{4}-/iu;
+
+function localTaxonomyMetadata(item: Pick<PublishedVersionedTemplateCandidate, "templateId" | "title" | "titleEn" | "plotFamily" | "tags">) {
+  const slugHint = OPAQUE_LOCAL_TEMPLATE_ID.test(item.templateId) ? "" : item.templateId;
+  return {
+    familyGroups: plotFamilyGroups({
+      plotFamily: item.plotFamily,
+      ...(slugHint ? { templateId: slugHint } : {}),
+      title: item.title,
+      ...(item.titleEn ? { titleEn: item.titleEn } : {}),
+    }),
+    domains: domainsFromKeywords([slugHint, item.plotFamily, ...item.tags, item.title]),
+  };
+}
+
 export class LocalPublishedProviderAdapter implements ProviderAdapter {
   private readonly documents = new Map<string, SearchDocument>();
   readonly descriptor: ProviderDescriptor = {
@@ -324,11 +339,14 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
   }
 
   async revision(context: ProviderContext) {
-    // Changes to a release advance its Published Head. Read the cross-process authority, not cached candidates.
-    return (await context.library.versionedLibrary.listSeries())
-      .flatMap(({ templateId, publishedHead: head }) => head ? [{
-        templateId, revisionId: head.revisionId, contentDigest: head.contentDigest, releaseId: head.releaseId,
-      }] : [])
+    // Changes to a release or archived state advance the catalog revision. Read the cross-process authority, not cached candidates.
+    return (await context.library.versionedLibrary.listSeries({ includeArchived: true }))
+      .flatMap(({ templateId, status, publishedHead: head }): Array<{ templateId: string; status: "active" | "archived"; revisionId?: string; contentDigest?: string; releaseId?: string }> =>
+        status === "archived"
+          ? [{ templateId, status }]
+          : head
+            ? [{ templateId, status, revisionId: head.revisionId, contentDigest: head.contentDigest, releaseId: head.releaseId }]
+            : [])
       .sort((left, right) => left.templateId.localeCompare(right.templateId));
   }
 
@@ -336,11 +354,12 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
     const key = `${item.templateId}:${item.contentDigest}`;
     const existing = this.documents.get(key);
     if (existing) return existing;
+    const { familyGroups, domains } = localTaxonomyMetadata(item);
     const document = compileSearchDocument({
       templateId: item.templateId,
       title: item.title,
       titleEn: item.titleEn,
-      opaqueTemplateId: true,
+      opaqueTemplateId: OPAQUE_LOCAL_TEMPLATE_ID.test(item.templateId),
       ...resolveFigureDescription(item.description, item.application),
       visualProfile: item.visualProfile,
       scientificQuestion: item.scientificQuestion,
@@ -349,8 +368,8 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
       codeFiles: [],
       packages: item.packages,
       tags: item.tags,
-      familyGroups: plotFamilyGroups({ plotFamily: item.plotFamily }),
-      domains: domainsFromKeywords([item.plotFamily, ...item.tags]),
+      familyGroups,
+      domains,
     });
     // A long-lived process can see many Libraries and revisions; bound the immutable content cache.
     if (this.documents.size >= 2048) this.documents.delete(this.documents.keys().next().value!);
@@ -425,7 +444,7 @@ export class LocalPublishedProviderAdapter implements ProviderAdapter {
           assetKind: item.assetKind,
           language: item.language,
           plotFamily: item.plotFamily,
-          domains: domainsFromKeywords([item.plotFamily, ...item.tags]),
+          ...localTaxonomyMetadata(item),
           reviewStatus: "approved",
           codeStatus: item.codeStatus,
           executionStatus: item.executionStatus,
@@ -660,13 +679,15 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
     if (resolved.value.kind !== "figureya") throw new Error("invalid FigureYa resolution");
     const { module } = resolved.value;
     const validationState = legacyValidationState("not_run");
+    const displayTitle = figureYaDisplayTitle(module);
+    const displayDescription = figureYaDisplayDescription(module);
     return {
       code: "figureya_module_described" as const,
       summary: `Loaded commit-pinned FigureYa metadata for ${module.moduleId}.`,
       detail: {
         templateId: module.moduleId,
-        title: module.title,
-        description: module.requirement,
+        title: displayTitle,
+        description: displayDescription,
         application: module.application,
         dataProfile: module.inputSummary,
         inputFiles: module.inputFiles,
@@ -684,7 +705,7 @@ export class FigureYaProviderAdapter implements ProviderAdapter {
         citation: context.catalog.catalog.citation,
       },
       lines: [
-        `TITLE: ${module.title}`,
+        `TITLE: ${displayTitle}`,
         "LOCAL_REVIEW_STATUS: not_reviewed",
         `CODE_STATUS: ${module.codeFiles.length ? "provided" : "none"}`,
         `PLOT_EXECUTION_STATUS: ${validationState.plotExecution.status}`,

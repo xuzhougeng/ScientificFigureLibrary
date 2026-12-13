@@ -448,10 +448,11 @@ Wisp/Codex/Claude/Cursor 插件 ZIP，以及 Pi 与 dsh 使用的 npm 包，均�
 Agent 默认调用 `figure_library_list_catalog`：先看各 Provider 数量与图型族、语言分面，再读每个模板一行的紧凑目录，
 按语义挑选并逐条说明理由。关键词检索保留给明确的模板名或图型；关键词没搜到不代表库里没有。选出的候选同样通过候选图片工具展示。
 
-想让宿主少加载一些工具，可在其 MCP 服务配置中设置 `SFL_TOOL_PROFILE`：`use`（找图、预览与材料化，28 个工具，
-工具定义体积约为全部的三分之一）、`author`（再加录入、审阅与发布到 Local Published）或 `full`（默认，全部工具）。
-例如在 JSON 格式的 MCP 配置里，为 `figure-library` 条目加上 `"env": { "SFL_TOOL_PROFILE": "use" }`。本地客户端不受影响。用户选择后沿用精确 headless
-预览、确认和 Plan/Apply 流程。工具成功返回图片与用户实际看到图片需分别验证。
+外部 MCP 服务现默认采用轻量 `SFL_TOOL_PROFILE=use`（找图、预览、只读读码与材料化，28 个工具，
+工具定义体积约为全量的三分之一）。如需在外部 Agent 中执行录入、审阅或发布工作流，可在 JSON 格式的 MCP 配置里为
+`figure-library` 条目设置 `"env": { "SFL_TOOL_PROFILE": "author" }`（本地入库/发布，46 个工具）或 `"full"`（全部 62 个工具）。
+本地客户端直调共享业务层，不受此变量影响。用户选择后可直接通过 `figure_library_describe`（`includeCode: true`）只读参考代码，
+或走 4 步 `plan_materialize`（内含精确预览图）→ 批准后 `apply_materialize` 落盘；旧 receipt 路径继续兼容。
 
 ### 9.3 协议与相关文档
 

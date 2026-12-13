@@ -78,8 +78,9 @@ test("shell CLI distinguishes empty results, invalid inputs and operational fail
   const help = run(["--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /MCP server over stdio/u);
+  assert.match(help.stdout, /^  sfl catalog\b/mu);
   assert.match(help.stdout, /^  sfl search <query>/mu);
-  for (const command of ["search", "describe", "session"]) {
+  for (const command of ["catalog", "search", "describe", "session"]) {
     const out = run([command, "--help"]);
     assert.equal(out.status, 0);
     assert.match(out.stdout, new RegExp("^Usage: sfl " + command + "\\b", "m"));
@@ -89,4 +90,32 @@ test("shell CLI distinguishes empty results, invalid inputs and operational fail
     }
   }
   assert.match(run(["session", "--not-an-option"]).json(2).error.message, /^Usage: sfl session/u);
+});
+
+test("shell CLI catalog supports facets, filters, analysis-only exclusion and pipes exact refs into describe --include-code", async t => {
+  const { run } = await fixture(t);
+  const facetsOnly = run(["catalog", "--limit", "0", "--json"]).json(0);
+  assert.equal(facetsOnly.schema, "figure-library.cli.catalog.v1");
+  assert.ok(facetsOnly.total > 200);
+  assert.equal(facetsOnly.entries.length, 0);
+  assert.ok(facetsOnly.excludedAnalysisCount >= 20, "pure data-prep FigureYa modules are excluded from default figure catalog");
+  for (const key of ["resultSetId", "cursor", "previewReceipt", "candidateId", "dataUri"]) {
+    assert.ok(!JSON.stringify(facetsOnly).includes(`"${key}":`), key);
+  }
+
+  const volcanoCatalog = run(["catalog", "--family-group", "volcano", "--limit", "5"]).json(0);
+  assert.equal(volcanoCatalog.schema, "figure-library.cli.catalog.v1");
+  assert.ok(volcanoCatalog.entries.length >= 1);
+  const firstEntry = volcanoCatalog.entries[0];
+  assert.equal(firstEntry.familyGroup, "volcano");
+  assert.equal(firstEntry.ref.providerId, firstEntry.ref.exactSelector.providerId);
+
+  const described = run(["describe", "--ref-file", "-", "--include-code"], JSON.stringify(firstEntry.ref)).json(0);
+  assert.equal(described.schema, "figure-library.cli.describe.v1");
+  assert.equal(described.item.templateId, firstEntry.templateId);
+  assert.ok(described.item.codeInspection, "describe --include-code returns codeInspection metadata");
+  assert.ok(["ready", "source_pack_or_network_required"].includes(described.item.codeInspection.availability));
+
+  assert.equal(run(["catalog", "--family-group", "not-a-group"]).json(2).error.code, "invalid_arguments");
+  assert.equal(run(["catalog", "unexpected-positional"]).json(2).error.code, "invalid_arguments");
 });
